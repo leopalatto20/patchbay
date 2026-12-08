@@ -1,6 +1,32 @@
+pub mod discovery;
+pub mod fs_inspect;
+pub mod import;
+pub mod slugify;
+
 use std::path::PathBuf;
 
-use patchbay_core::{AgentId, PathContext};
+use patchbay_core::{AgentId, PathContext, Slug};
+
+pub use discovery::{
+    AgentDiscovery, DiscoveredPrompt, DiscoveredSkill, DiscoveryDiagnostic,
+    DiscoveryDiagnosticKind, DiscoveryReport, DiscoverySource, GroupRelation, PromptGroup,
+    SkillGroup, SkillPresence, discover_all_with_managed,
+};
+pub use fs_inspect::{
+    EntryLinkKind, InspectedPath, ManagedTargetSet, Ownership, SkillTreeScan, hash_file,
+    inspect_path, scan_skill_tree,
+};
+pub use import::{
+    ImportConflictPolicy, ImportEnablement, ImportError, ImportOptions, ImportOutcome,
+    ImportReport, ImportSkipReason, ImportedItem, SkippedItem, import_discovered, import_prompt,
+    import_skill,
+};
+pub use slugify::normalize_slug;
+
+use discovery::{inspect_prompt_file, scan_prompts_dir, scan_skills_dir};
+
+/// Antigravity's documented per-file rule size cap (24 KB).
+pub const ANTIGRAVITY_MAX_PROMPT_BYTES: usize = 24_000;
 
 /// Whether an agent renders global system prompts into a single file or a directory of files.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,17 +40,6 @@ pub enum PromptTarget {
     },
 }
 
-/// Summary of what an adapter discovered on disk for a given agent.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AgentDiscovery {
-    pub agent: AgentId,
-    pub installed: bool,
-    pub config_root: PathBuf,
-    pub skills_dir: PathBuf,
-    pub prompt_target: PromptTarget,
-    pub discovered_skills: Vec<String>,
-}
-
 /// Contract implemented by each coding agent adapter.
 pub trait AgentAdapter: Send + Sync {
     fn id(&self) -> AgentId;
@@ -32,12 +47,71 @@ pub trait AgentAdapter: Send + Sync {
     fn skills_dir(&self, ctx: &PathContext) -> PathBuf;
     fn prompt_target(&self, ctx: &PathContext) -> PromptTarget;
 
+    /// Discovers existing global prompt / rule files for this agent.
+    fn discover_prompts(
+        &self,
+        ctx: &PathContext,
+        managed: &ManagedTargetSet,
+    ) -> (Vec<DiscoveredPrompt>, Vec<DiscoveryDiagnostic>) {
+        match self.prompt_target(ctx) {
+            PromptTarget::SingleFile { path, max_bytes } => {
+                let raw_name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("prompt.md")
+                    .to_owned();
+                let stem = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("prompt");
+                let default_slug = normalize_slug(&format!("{}-{stem}", self.id().as_str()));
+                let prompts = inspect_prompt_file(
+                    &path,
+                    self.id(),
+                    raw_name,
+                    default_slug,
+                    max_bytes,
+                    ctx,
+                    managed,
+                )
+                .into_iter()
+                .collect();
+                (prompts, Vec::new())
+            }
+            PromptTarget::Directory { dir } => {
+                scan_prompts_dir(&dir, self.id(), None, None, ctx, managed)
+            }
+        }
+    }
+
+    /// Discovers skills and prompts for this agent without touching `$HOME`.
     fn discover(&self, ctx: &PathContext) -> AgentDiscovery {
+        self.discover_with_managed(ctx, &ManagedTargetSet::new())
+    }
+
+    /// Discovers skills and prompts for this agent, classifying entries against `managed`.
+    fn discover_with_managed(
+        &self,
+        ctx: &PathContext,
+        managed: &ManagedTargetSet,
+    ) -> AgentDiscovery {
         let config_root = self.config_root(ctx);
         let skills_dir = self.skills_dir(ctx);
         let prompt_target = self.prompt_target(ctx);
         let installed = config_root.exists();
-        let discovered_skills = list_skill_slugs(&skills_dir);
+
+        let (skills, mut warnings) =
+            scan_skills_dir(&skills_dir, DiscoverySource::Agent(self.id()), ctx, managed);
+        let (prompts, prompt_warnings) = self.discover_prompts(ctx, managed);
+        warnings.extend(prompt_warnings);
+
+        let mut discovered_skills: Vec<String> = skills
+            .iter()
+            .filter(|s| s.parsed_name.is_some())
+            .map(|s| s.raw_name.clone())
+            .collect();
+        discovered_skills.sort();
+        discovered_skills.dedup();
 
         AgentDiscovery {
             agent: self.id(),
@@ -46,27 +120,11 @@ pub trait AgentAdapter: Send + Sync {
             skills_dir,
             prompt_target,
             discovered_skills,
+            skills,
+            prompts,
+            warnings,
         }
     }
-}
-
-fn list_skill_slugs(skills_dir: &PathBuf) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(skills_dir) else {
-        return Vec::new();
-    };
-    let mut slugs: Vec<String> = entries
-        .flatten()
-        .filter_map(|entry| {
-            let path = entry.path();
-            if path.join("SKILL.md").is_file() {
-                entry.file_name().into_string().ok()
-            } else {
-                None
-            }
-        })
-        .collect();
-    slugs.sort();
-    slugs
 }
 
 pub struct AntigravityAdapter;
@@ -87,8 +145,54 @@ impl AgentAdapter for AntigravityAdapter {
     fn prompt_target(&self, ctx: &PathContext) -> PromptTarget {
         PromptTarget::SingleFile {
             path: self.config_root(ctx).join("GEMINI.md"),
-            max_bytes: Some(24_000),
+            max_bytes: Some(ANTIGRAVITY_MAX_PROMPT_BYTES),
         }
+    }
+
+    fn discover_prompts(
+        &self,
+        ctx: &PathContext,
+        managed: &ManagedTargetSet,
+    ) -> (Vec<DiscoveredPrompt>, Vec<DiscoveryDiagnostic>) {
+        let root = self.config_root(ctx);
+        let cap = Some(ANTIGRAVITY_MAX_PROMPT_BYTES);
+        let mut prompts = Vec::new();
+
+        if let Some(gemini) = inspect_prompt_file(
+            &root.join("GEMINI.md"),
+            self.id(),
+            "GEMINI.md".to_owned(),
+            Slug::new("antigravity-gemini").ok(),
+            cap,
+            ctx,
+            managed,
+        ) {
+            prompts.push(gemini);
+        }
+
+        if let Some(agents) = inspect_prompt_file(
+            &root.join("AGENTS.md"),
+            self.id(),
+            "AGENTS.md".to_owned(),
+            Slug::new("antigravity-agents").ok(),
+            cap,
+            ctx,
+            managed,
+        ) {
+            prompts.push(agents);
+        }
+
+        let (rule_prompts, warnings) = scan_prompts_dir(
+            &root.join("rules"),
+            self.id(),
+            Some("rules"),
+            cap,
+            ctx,
+            managed,
+        );
+        prompts.extend(rule_prompts);
+        prompts.sort_by(|a, b| (&a.raw_name, &a.path).cmp(&(&b.raw_name, &b.path)));
+        (prompts, warnings)
     }
 }
 
@@ -144,6 +248,12 @@ pub fn builtin_adapters() -> Vec<Box<dyn AgentAdapter>> {
         Box::new(OpenCodeAdapter),
         Box::new(KiroAdapter),
     ]
+}
+
+/// Runs full cross-agent discovery across all built-in adapters and `~/.agents/skills/`.
+pub fn discover_all(ctx: &PathContext) -> DiscoveryReport {
+    let adapters = builtin_adapters();
+    discover_all_with_managed(&adapters, ctx, &ManagedTargetSet::new())
 }
 
 #[cfg(test)]
