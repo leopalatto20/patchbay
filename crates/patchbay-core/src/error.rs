@@ -133,6 +133,26 @@ pub enum StoreError {
 
     #[error("prompt order value overflowed u32")]
     OrderOverflow,
+
+    #[error("sync plan has {count} unresolved conflict(s) and cannot be applied")]
+    SyncConflicts { count: usize },
+
+    #[error("target `{path}` changed on disk since planning: {reason}")]
+    SyncPreconditionFailed { path: PathBuf, reason: String },
+
+    #[error("sync failed during {operation} at {path}: {message} (rollback: {rollback_status})")]
+    SyncApplyFailed {
+        operation: &'static str,
+        path: PathBuf,
+        message: String,
+        rollback_status: String,
+    },
+
+    #[error("sync backup snapshot `{snapshot_id}` not found")]
+    SyncBackupNotFound { snapshot_id: String },
+
+    #[error("rollback blocked: {count} target(s) were modified after snapshot `{snapshot_id}` (pass force=true to override)")]
+    RollbackDrift { snapshot_id: String, count: usize },
 }
 
 impl StoreError {

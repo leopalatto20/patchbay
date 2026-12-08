@@ -71,12 +71,17 @@ impl StoreLayout {
         self.root.join("backups").join("store")
     }
 
+    pub fn sync_backups_dir(&self) -> PathBuf {
+        self.root.join("backups").join("sync")
+    }
+
     pub fn scope_layout(&self, scope: &Scope) -> Result<ScopeLayout> {
         match scope {
             Scope::Global => Ok(ScopeLayout {
                 scope_id: "global".to_owned(),
                 root: self.root.clone(),
                 backups_root: self.store_backups_dir(),
+                sync_backups_root: self.sync_backups_dir(),
                 normalized_project_root: None,
             }),
             Scope::Project(path) => {
@@ -85,6 +90,7 @@ impl StoreLayout {
                 Ok(ScopeLayout {
                     root: self.projects_dir().join(&project_id),
                     backups_root: self.store_backups_dir(),
+                    sync_backups_root: self.sync_backups_dir(),
                     scope_id: project_id,
                     normalized_project_root: Some(normalized),
                 })
@@ -99,6 +105,7 @@ pub struct ScopeLayout {
     scope_id: String,
     root: PathBuf,
     backups_root: PathBuf,
+    sync_backups_root: PathBuf,
     normalized_project_root: Option<String>,
 }
 
@@ -123,6 +130,14 @@ impl ScopeLayout {
 
     pub fn catalog_file(&self) -> PathBuf {
         self.root.join("catalog.toml")
+    }
+
+    pub fn manifest_file(&self) -> PathBuf {
+        self.root.join("manifest.toml")
+    }
+
+    pub fn sync_backups_dir(&self) -> PathBuf {
+        self.sync_backups_root.join(&self.scope_id)
     }
 
     pub fn skills_dir(&self) -> PathBuf {
