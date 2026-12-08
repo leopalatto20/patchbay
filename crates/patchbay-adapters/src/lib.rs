@@ -1,11 +1,12 @@
 pub mod discovery;
 pub mod fs_inspect;
 pub mod import;
+pub mod render;
 pub mod slugify;
 
 use std::path::PathBuf;
 
-use patchbay_core::{AgentId, PathContext, Slug};
+use patchbay_core::{AgentId, PathContext, PatchbayStore, Result as CoreResult, Scope, Slug};
 
 pub use discovery::{
     AgentDiscovery, DiscoveredPrompt, DiscoveredSkill, DiscoveryDiagnostic,
@@ -20,6 +21,10 @@ pub use import::{
     ImportConflictPolicy, ImportEnablement, ImportError, ImportOptions, ImportOutcome,
     ImportReport, ImportSkipReason, ImportedItem, SkippedItem, import_discovered, import_prompt,
     import_skill,
+};
+pub use render::{
+    MANAGED_PROMPT_FILE_PREFIX, RenderOutput, plan_sync_for_store, render_adapter_targets,
+    render_all_targets, render_single_file_prompts,
 };
 pub use slugify::normalize_slug;
 
@@ -254,6 +259,19 @@ pub fn builtin_adapters() -> Vec<Box<dyn AgentAdapter>> {
 pub fn discover_all(ctx: &PathContext) -> DiscoveryReport {
     let adapters = builtin_adapters();
     discover_all_with_managed(&adapters, ctx, &ManagedTargetSet::new())
+}
+
+/// Runs full cross-agent discovery using PatchBay's persisted `manifest.toml` for `scope`
+/// so manifest-tracked files and copied skill directories are classified as `Ownership::Managed`.
+pub fn discover_all_for_store(
+    store: &PatchbayStore,
+    ctx: &PathContext,
+    scope: &Scope,
+) -> CoreResult<DiscoveryReport> {
+    let manifest = store.load_manifest(scope)?;
+    let managed = ManagedTargetSet::from_paths(manifest.managed_paths());
+    let adapters = builtin_adapters();
+    Ok(discover_all_with_managed(&adapters, ctx, &managed))
 }
 
 #[cfg(test)]
