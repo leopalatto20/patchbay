@@ -1,7 +1,7 @@
 pub mod atomic;
 pub mod backup;
 mod catalog;
-mod config;
+pub(crate) mod config;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
@@ -47,6 +47,31 @@ impl PatchbayStore {
 
     pub fn layout(&self) -> &StoreLayout {
         &self.layout
+    }
+
+    /// Loads the sync manifest for `scope` (read-only; returns empty manifest if none exists yet).
+    pub fn load_manifest(&self, scope: &Scope) -> Result<crate::sync::SyncManifest> {
+        crate::sync::load_manifest(&self.layout, scope)
+    }
+
+    /// Applies a computed [`crate::sync::SyncPlan`] atomically with pre-sync backup and rollback-on-error.
+    pub fn apply_sync_plan(&self, plan: &crate::sync::SyncPlan) -> Result<crate::sync::ApplyReport> {
+        crate::sync::apply_sync_plan(&self.layout, plan)
+    }
+
+    /// Lists retained sync backup snapshots for `scope`, sorted newest-first.
+    pub fn list_sync_backups(&self, scope: &Scope) -> Result<Vec<crate::sync::SyncBackupSummary>> {
+        crate::sync::list_sync_backups(&self.layout, scope)
+    }
+
+    /// Rolls back targets and `manifest.toml` from a retained sync backup snapshot.
+    pub fn rollback_sync(
+        &self,
+        scope: &Scope,
+        snapshot_id: &str,
+        options: &crate::sync::RollbackOptions,
+    ) -> Result<crate::sync::RollbackReport> {
+        crate::sync::rollback_sync(&self.layout, scope, snapshot_id, options)
     }
 
     /// Idempotently initializes the canonical store root, directories, lock file,

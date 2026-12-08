@@ -94,6 +94,45 @@ pub fn format_prompt_markdown(title: Option<&str>, body: &str) -> String {
     }
 }
 
+/// Deterministically renders a prompt module for multi-file agents (such as Kiro steering files),
+/// preserving passthrough YAML frontmatter keys (`extra`) while stripping PatchBay's internal `title`.
+pub fn render_prompt_with_passthrough_frontmatter(
+    extra: &BTreeMap<String, Value>,
+    body: &str,
+) -> std::result::Result<String, FrontmatterError> {
+    let normalized_body = normalize_markdown_newlines(body);
+    if extra.is_empty() {
+        return Ok(normalized_body);
+    }
+
+    let yaml = serde_yaml_ng::to_string(extra).map_err(|err| FrontmatterError::Yaml(err.to_string()))?;
+    let yaml_trimmed = yaml.trim_end_matches('\n');
+    if normalized_body.is_empty() {
+        Ok(format!("---\n{yaml_trimmed}\n---\n"))
+    } else {
+        Ok(format!("---\n{yaml_trimmed}\n---\n{normalized_body}"))
+    }
+}
+
+/// Normalizes line endings to `\n` and ensures a single trailing newline when non-empty.
+pub fn normalize_markdown_newlines(text: &str) -> String {
+    let mut s = if text.contains('\r') {
+        text.replace("\r\n", "\n")
+    } else {
+        text.to_owned()
+    };
+    if s.is_empty() {
+        return s;
+    }
+    while s.ends_with('\n') {
+        s.pop();
+    }
+    if !s.is_empty() {
+        s.push('\n');
+    }
+    s
+}
+
 fn extract_first_h1(body: &str) -> Option<String> {
     let mut in_fence: Option<char> = None;
 
