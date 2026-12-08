@@ -2290,7 +2290,10 @@ dependencies = [
 name = "patchbay-adapters"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "patchbay-core",
+ "serde",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 
