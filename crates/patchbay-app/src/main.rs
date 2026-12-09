@@ -50,6 +50,10 @@ fn main() {
                 s.preview_agent = patchbay_core::AgentId::Kiro;
             }),
             ("review", |s: &mut State| s.view = state::View::Review),
+            ("review-backups", |s: &mut State| {
+                s.view = state::View::Review;
+                s.review_pane = state::ReviewPane::Backups;
+            }),
         ],
         setup: Some(state::setup),
         poll: Some(state::poll),

@@ -1,14 +1,17 @@
 //! Headless `rune::Runtime` tests for navigation, filters, toggles, and import flows.
 
-use patchbay_core::{AgentId, Slug, SyncStrategy};
+use std::path::PathBuf;
+
+use patchbay_core::{AgentId, ResourceKind, Slug, SyncStrategy};
 use rune::Runtime;
 
 use super::{VIEWPORT, env, fixture_home, settle, worker_runtime};
 use crate::snapshot::{
-    AgentStatus, AppSnapshot, OpClass, OpRow, PromptCard, PromptTargets, ReviewModel, SkillCard,
-    TargetState, UnmanagedCard, UnmanagedSteeringFile,
+    AgentStatus, AppSnapshot, BackupCard, ConflictRow, DiffKind, DiffPayload, DiffRow, OpClass,
+    OpRow, PromptCard, PromptTargets, ReviewModel, SkillCard, TargetState, UnmanagedCard,
+    UnmanagedSteeringFile,
 };
-use crate::state::{PromptPane, State, StatusFilter, View};
+use crate::state::{PromptPane, ReviewPane, State, StatusFilter, View};
 use crate::ui;
 use crate::worker::Command;
 
@@ -117,13 +120,22 @@ fn fixture_snapshot() -> AppSnapshot {
                 tag: "CREATE SYMLINK",
                 class: OpClass::Create,
                 agent: AgentId::Kiro,
+                resource_kind: ResourceKind::Skill,
+                title: "rust-testing".to_owned(),
                 path: "~/.kiro/skills/rust-testing".to_owned(),
                 note: None,
-                diff: vec![],
+                additions: 1,
+                deletions: 0,
+                payload: DiffPayload::Symlink {
+                    target: "~/.kiro/skills/rust-testing".to_owned(),
+                    old_source: None,
+                    new_source: Some("~/.config/patchbay/skills/rust-testing".to_owned()),
+                },
             }],
             creates: 1,
             ..ReviewModel::default()
         },
+        backups: vec![],
         latest_backup: None,
     }
 }
@@ -592,4 +604,233 @@ fn prompts_live_preview_per_agent_and_24kb_warning() {
             .unwrap_or_default()
             .contains("# Huge Rule")
     );
+}
+
+fn rich_review_snapshot() -> AppSnapshot {
+    let mut snap = fixture_snapshot();
+    snap.review = ReviewModel {
+        plan_id: 7,
+        ops: vec![
+            OpRow {
+                key: "antigravity:gemini".to_owned(),
+                tag: "UPDATE FILE",
+                class: OpClass::Update,
+                agent: AgentId::Antigravity,
+                resource_kind: ResourceKind::Prompt,
+                title: "GEMINI.md".to_owned(),
+                path: "~/.gemini/config/GEMINI.md".to_owned(),
+                note: None,
+                additions: 2,
+                deletions: 1,
+                payload: DiffPayload::File {
+                    additions: 2,
+                    deletions: 1,
+                    rows: vec![
+                        DiffRow {
+                            kind: DiffKind::Hunk,
+                            old_line: None,
+                            new_line: None,
+                            text: "@@ -1,2 +1,3 @@".to_owned(),
+                        },
+                        DiffRow {
+                            kind: DiffKind::Del,
+                            old_line: Some(1),
+                            new_line: None,
+                            text: "old rule".to_owned(),
+                        },
+                        DiffRow {
+                            kind: DiffKind::Add,
+                            old_line: None,
+                            new_line: Some(1),
+                            text: "new rule".to_owned(),
+                        },
+                    ],
+                },
+            },
+            OpRow {
+                key: "kiro:rust-testing".to_owned(),
+                tag: "CREATE SYMLINK",
+                class: OpClass::Create,
+                agent: AgentId::Kiro,
+                resource_kind: ResourceKind::Skill,
+                title: "rust-testing".to_owned(),
+                path: "~/.kiro/skills/rust-testing".to_owned(),
+                note: None,
+                additions: 1,
+                deletions: 0,
+                payload: DiffPayload::Symlink {
+                    target: "~/.kiro/skills/rust-testing".to_owned(),
+                    old_source: None,
+                    new_source: Some("~/.config/patchbay/skills/rust-testing".to_owned()),
+                },
+            },
+        ],
+        conflicts: vec![ConflictRow {
+            key: "opencode:agents-md".to_owned(),
+            agent: AgentId::OpenCode,
+            resource_kind: ResourceKind::Prompt,
+            title: "AGENTS.md".to_owned(),
+            path: "~/.config/opencode/AGENTS.md".to_owned(),
+            target_path: PathBuf::from("/tmp/opencode/AGENTS.md"),
+            kind_label: "Unmanaged target",
+            message: "Unmanaged file exists at target".to_owned(),
+            adoptable: true,
+            payload: Some(DiffPayload::File {
+                additions: 1,
+                deletions: 1,
+                rows: vec![DiffRow {
+                    kind: DiffKind::Add,
+                    old_line: None,
+                    new_line: Some(1),
+                    text: "# Managed".to_owned(),
+                }],
+            }),
+        }],
+        warnings: vec!["Antigravity prompt is near 24 KB limit".to_owned()],
+        creates: 1,
+        updates: 1,
+        removes: 0,
+        unchanged: 3,
+    };
+    snap.backups = vec![
+        BackupCard {
+            snapshot_id: "20261209T180000Z-a1".to_owned(),
+            created_at_unix_secs: 1_796_839_200,
+            reason: "sync".to_owned(),
+            agents: vec![AgentId::Antigravity, AgentId::OpenCode],
+            target_count: 3,
+        },
+        BackupCard {
+            snapshot_id: "20261208T120000Z-b2".to_owned(),
+            created_at_unix_secs: 1_796_731_200,
+            reason: "pre-rollback".to_owned(),
+            agents: vec![AgentId::Kiro],
+            target_count: 1,
+        },
+    ];
+    snap.latest_backup = Some("20261209T180000Z-a1".to_owned());
+    snap
+}
+
+#[test]
+fn review_groups_by_agent_previews_diffs_and_resolves_conflicts() {
+    let mut rt = Runtime::new(
+        State::new(None, rich_review_snapshot()),
+        ui::view,
+        VIEWPORT,
+        env(),
+    );
+    rt.frame(0.0);
+    rt.click("nav-review");
+
+    // Grouped by agent.
+    assert!(exists(&rt, "review-workbench"));
+    assert!(exists(&rt, "agent-group-antigravity"));
+    assert!(exists(&rt, "agent-group-opencode"));
+    assert!(exists(&rt, "agent-group-kiro"));
+    assert!(exists(&rt, "review-warnings"));
+
+    // First conflict is auto-selected with its diff preview and Replace button.
+    assert!(exists(&rt, "conflict-inspector-opencode:agents-md"));
+    assert!(exists(&rt, "conflict-diff-opencode:agents-md"));
+    assert!(exists(&rt, "adopt-opencode:agents-md"));
+
+    // Apply is blocked while conflicts exist.
+    rt.click("apply-sync");
+    assert!(rt.state.outbox.is_empty());
+
+    // Clicking Replace queues ApproveUnmanaged.
+    rt.click("adopt-opencode:agents-md");
+    assert_eq!(
+        rt.state.outbox.last(),
+        Some(&Command::ApproveUnmanaged {
+            path: PathBuf::from("/tmp/opencode/AGENTS.md"),
+        })
+    );
+
+    // Selecting a file op and a symlink op switches the right-hand diff inspector.
+    rt.click("op-antigravity:gemini");
+    assert!(exists(&rt, "op-inspector-antigravity:gemini"));
+    assert!(exists(&rt, "op-diff-antigravity:gemini"));
+
+    rt.click("op-kiro:rust-testing");
+    assert!(exists(&rt, "op-inspector-kiro:rust-testing"));
+    assert!(exists(&rt, "op-diff-kiro:rust-testing"));
+
+    // Agent filter narrows the list to one agent.
+    rt.click("review-filter-antigravity");
+    assert!(exists(&rt, "agent-group-antigravity"));
+    assert!(!exists(&rt, "agent-group-kiro"));
+    assert!(!exists(&rt, "agent-group-opencode"));
+
+    rt.click("review-filter-all");
+    assert!(exists(&rt, "agent-group-kiro"));
+}
+
+#[test]
+fn review_backups_tab_and_two_step_rollback_confirmation() {
+    let mut rt = Runtime::new(
+        State::new(None, rich_review_snapshot()),
+        ui::view,
+        VIEWPORT,
+        env(),
+    );
+    rt.frame(0.0);
+    rt.click("nav-review");
+
+    // Header Rollback last requires two-step confirmation.
+    rt.click("rollback-last");
+    assert!(rt.state.outbox.is_empty());
+    assert!(exists(&rt, "rollback-last-confirm"));
+    assert!(exists(&rt, "rollback-last-cancel"));
+
+    rt.click("rollback-last-cancel");
+    assert!(exists(&rt, "rollback-last"));
+    assert!(rt.state.outbox.is_empty());
+
+    rt.click("rollback-last");
+    rt.click("rollback-last-confirm");
+    assert_eq!(rt.state.outbox.last(), Some(&Command::RollbackLast));
+
+    // Switch to Backups tab and restore an older snapshot with two-step confirmation.
+    rt.click("review-tab-backups");
+    assert_eq!(rt.state.review_pane, ReviewPane::Backups);
+    assert!(exists(&rt, "backup-card-20261209T180000Z-a1"));
+    assert!(exists(&rt, "backup-card-20261208T120000Z-b2"));
+
+    rt.click("backup-restore-20261208T120000Z-b2");
+    assert!(exists(&rt, "backup-confirm-20261208T120000Z-b2"));
+    rt.click("backup-confirm-20261208T120000Z-b2");
+    assert_eq!(
+        rt.state.outbox.last(),
+        Some(&Command::RollbackSnapshot {
+            snapshot_id: "20261208T120000Z-b2".to_owned(),
+        })
+    );
+}
+
+#[test]
+fn review_apply_and_rollback_end_to_end_with_worker() {
+    let (_tmp, ctx) = fixture_home();
+    let mut rt = worker_runtime(&ctx);
+    rt.click("nav-review");
+
+    // Pending create op from fixture_home (code-review for Antigravity).
+    assert!(exists(&rt, "agent-group-antigravity"));
+    assert!(!exists(&rt, "rollback-last"));
+    let expected_ops = rt.state.snapshot.review.ops.len();
+    assert!(expected_ops >= 1);
+
+    // Apply sync via UI button -> enters In Sync state and creates a backup.
+    rt.click("apply-sync");
+    settle(&mut rt);
+    assert!(exists(&rt, "review-in-sync"));
+    assert!(exists(&rt, "rollback-last"));
+    assert_eq!(rt.state.snapshot.backups.len(), 1);
+
+    // Roll back via two-step header confirmation -> restores pending ops.
+    rt.click("rollback-last");
+    rt.click("rollback-last-confirm");
+    settle(&mut rt);
+    assert_eq!(rt.state.snapshot.review.ops.len(), expected_ops);
 }
