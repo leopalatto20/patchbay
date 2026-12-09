@@ -2418,6 +2418,7 @@ dependencies = [
  "patchbay-adapters",
  "patchbay-core",
  "rune",
+ "tempfile",
 ]
 
 [[package]]
