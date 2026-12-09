@@ -150,7 +150,8 @@ pub fn import_skill(
         })?;
 
     if !discovered.is_importable() {
-        let reason = summarize_diagnostics(discovered.diagnostics.iter().map(|d| d.message.as_str()));
+        let reason =
+            summarize_diagnostics(discovered.diagnostics.iter().map(|d| d.message.as_str()));
         return Err(ImportError::NotImportable {
             kind: ResourceKind::Skill,
             path: discovered.path.clone(),
@@ -228,7 +229,8 @@ pub fn import_prompt(
         })?;
 
     if !discovered.is_importable() {
-        let reason = summarize_diagnostics(discovered.diagnostics.iter().map(|d| d.message.as_str()));
+        let reason =
+            summarize_diagnostics(discovered.diagnostics.iter().map(|d| d.message.as_str()));
         return Err(ImportError::NotImportable {
             kind: ResourceKind::Prompt,
             path: discovered.path.clone(),
@@ -306,7 +308,10 @@ pub fn import_discovered(
     if options.on_conflict == ImportConflictPolicy::Fail {
         let scope_layout = store.layout().scope_layout(&options.scope)?;
         for group in &report.skill_groups {
-            if group.entries.iter().all(|e| e.ownership == Ownership::Managed)
+            if group
+                .entries
+                .iter()
+                .all(|e| e.ownership == Ownership::Managed)
                 || group.relation == GroupRelation::Diverged
             {
                 continue;
@@ -322,7 +327,10 @@ pub fn import_discovered(
             }
         }
         for group in &report.prompt_groups {
-            if group.entries.iter().all(|e| e.ownership == Ownership::Managed)
+            if group
+                .entries
+                .iter()
+                .all(|e| e.ownership == Ownership::Managed)
                 || group.relation == GroupRelation::Diverged
             {
                 continue;
@@ -340,7 +348,11 @@ pub fn import_discovered(
     }
 
     for group in &report.skill_groups {
-        if group.entries.iter().all(|e| e.ownership == Ownership::Managed) {
+        if group
+            .entries
+            .iter()
+            .all(|e| e.ownership == Ownership::Managed)
+        {
             if let Some(first) = group.entries.first() {
                 out.skipped.push(SkippedItem {
                     kind: ResourceKind::Skill,
@@ -368,7 +380,8 @@ pub fn import_discovered(
             continue;
         }
 
-        let candidate = pick_preferred_skill_entry(&group.entries, options.include_external_symlinks);
+        let candidate =
+            pick_preferred_skill_entry(&group.entries, options.include_external_symlinks);
         let Some(entry) = candidate else {
             let first = &group.entries[0];
             let reason = if group
@@ -397,21 +410,8 @@ pub fn import_discovered(
         // Only auto-enable agents that explicitly have a valid, non-excluded entry for this skill.
         // Shared-pool-only skills (including OpenCode's implicit ~/.agents/skills/ visibility)
         // stay disabled until explicitly enabled, preventing duplicate-load collisions on sync.
-        let enable_for: Vec<AgentId> = group
-            .entries
-            .iter()
-            .filter(|e| {
-                e.presence == SkillPresence::Explicit
-                    && e.is_importable()
-                    && (options.include_external_symlinks || !e.is_external_symlink())
-            })
-            .filter_map(|e| match e.source {
-                DiscoverySource::Agent(agent) => Some(agent),
-                DiscoverySource::SharedSkillsPool => None,
-            })
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
+        let enable_for =
+            enable_agents_for_skill_entry(group, entry, options.include_external_symlinks, false);
 
         match import_skill(store, entry, Some(group.slug.clone()), &enable_for, options) {
             Ok(ImportOutcome::Imported(item)) => out.imported.push(item),
@@ -429,7 +429,11 @@ pub fn import_discovered(
     }
 
     for group in &report.prompt_groups {
-        if group.entries.iter().all(|e| e.ownership == Ownership::Managed) {
+        if group
+            .entries
+            .iter()
+            .all(|e| e.ownership == Ownership::Managed)
+        {
             if let Some(first) = group.entries.first() {
                 out.skipped.push(SkippedItem {
                     kind: ResourceKind::Prompt,
@@ -516,21 +520,58 @@ pub fn import_discovered(
     Ok(out)
 }
 
-fn pick_preferred_skill_entry(
+/// Returns true if an unmanaged discovered skill entry is eligible for import under the given policy.
+pub fn is_skill_entry_eligible(entry: &DiscoveredSkill, include_external_symlinks: bool) -> bool {
+    entry.ownership == Ownership::Unmanaged
+        && entry.is_importable()
+        && (include_external_symlinks || !entry.is_external_symlink())
+}
+
+/// Picks the preferred unmanaged skill entry to import from a group (preferring `~/.agents/skills/`).
+pub fn pick_preferred_skill_entry(
     entries: &[DiscoveredSkill],
     include_external_symlinks: bool,
 ) -> Option<&DiscoveredSkill> {
-    let eligible = |e: &&DiscoveredSkill| {
-        e.ownership == Ownership::Unmanaged
-            && e.is_importable()
-            && (include_external_symlinks || !e.is_external_symlink())
-    };
-
     // Prefer the canonical shared-pool entry if present, otherwise any direct/eligible entry.
     entries
         .iter()
-        .find(|e| e.source == DiscoverySource::SharedSkillsPool && eligible(e))
-        .or_else(|| entries.iter().find(eligible))
+        .find(|e| {
+            e.source == DiscoverySource::SharedSkillsPool
+                && is_skill_entry_eligible(e, include_external_symlinks)
+        })
+        .or_else(|| {
+            entries
+                .iter()
+                .find(|e| is_skill_entry_eligible(e, include_external_symlinks))
+        })
+}
+
+/// Computes the agents that should be auto-enabled when importing `entry` from `group`.
+///
+/// When `match_content_hash` is true (e.g. choosing one copy of a diverged group), only agents
+/// holding a matching content hash are enabled.
+pub fn enable_agents_for_skill_entry(
+    group: &crate::discovery::SkillGroup,
+    entry: &DiscoveredSkill,
+    include_external_symlinks: bool,
+    match_content_hash: bool,
+) -> Vec<AgentId> {
+    group
+        .entries
+        .iter()
+        .filter(|e| {
+            e.presence == SkillPresence::Explicit
+                && e.is_importable()
+                && (include_external_symlinks || !e.is_external_symlink())
+                && (!match_content_hash || e.content_hash == entry.content_hash)
+        })
+        .filter_map(|e| match e.source {
+            DiscoverySource::Agent(agent) => Some(agent),
+            DiscoverySource::SharedSkillsPool => None,
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }
 
 fn pick_preferred_prompt_entry(

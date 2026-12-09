@@ -6,7 +6,7 @@ pub mod slugify;
 
 use std::path::PathBuf;
 
-use patchbay_core::{AgentId, PathContext, PatchbayStore, Result as CoreResult, Scope, Slug};
+use patchbay_core::{AgentId, PatchbayStore, PathContext, Result as CoreResult, Scope, Slug};
 
 pub use discovery::{
     AgentDiscovery, DiscoveredPrompt, DiscoveredSkill, DiscoveryDiagnostic,
@@ -19,8 +19,9 @@ pub use fs_inspect::{
 };
 pub use import::{
     ImportConflictPolicy, ImportEnablement, ImportError, ImportOptions, ImportOutcome,
-    ImportReport, ImportSkipReason, ImportedItem, SkippedItem, import_discovered, import_prompt,
-    import_skill,
+    ImportReport, ImportSkipReason, ImportedItem, SkippedItem, enable_agents_for_skill_entry,
+    import_discovered, import_prompt, import_skill, is_skill_entry_eligible,
+    pick_preferred_skill_entry,
 };
 pub use render::{
     MANAGED_PROMPT_FILE_PREFIX, RenderOutput, plan_sync_for_store, render_adapter_targets,
