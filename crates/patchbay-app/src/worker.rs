@@ -96,6 +96,10 @@ pub enum Command {
         expected_plan_id: u64,
     },
     RollbackLast,
+    /// Rolls back a specific retained sync backup snapshot by ID.
+    RollbackSnapshot {
+        snapshot_id: String,
+    },
 }
 
 impl Command {
@@ -112,7 +116,7 @@ impl Command {
             | Command::ImportCandidate { .. }
             | Command::ImportAllSafe => Activity::Importing,
             Command::ApplySync { .. } => Activity::Applying,
-            Command::RollbackLast => Activity::RollingBack,
+            Command::RollbackLast | Command::RollbackSnapshot { .. } => Activity::RollingBack,
         }
     }
 }
@@ -362,7 +366,8 @@ impl Engine {
                 Ok(None)
             }
             Command::ApplySync { expected_plan_id } => self.apply(expected_plan_id),
-            Command::RollbackLast => self.rollback(),
+            Command::RollbackLast => self.rollback(None),
+            Command::RollbackSnapshot { snapshot_id } => self.rollback(Some(&snapshot_id)),
         }
     }
 
@@ -477,20 +482,29 @@ impl Engine {
         }))
     }
 
-    fn rollback(&mut self) -> Result<Option<String>, String> {
-        let backups = self
+    fn rollback(&mut self, snapshot_id: Option<&str>) -> Result<Option<String>, String> {
+        let target_id = match snapshot_id {
+            Some(id) => id.to_owned(),
+            None => {
+                let backups = self
+                    .store
+                    .list_sync_backups(&self.scope)
+                    .map_err(|e| format!("Rollback failed: {e}"))?;
+                backups
+                    .first()
+                    .ok_or_else(|| "No sync backup to roll back".to_owned())?
+                    .snapshot_id
+                    .clone()
+            }
+        };
+        match self
             .store
-            .list_sync_backups(&self.scope)
-            .map_err(|e| format!("Rollback failed: {e}"))?;
-        let latest = backups
-            .first()
-            .ok_or_else(|| "No sync backup to roll back".to_owned())?;
-        match self.store.rollback_sync(
-            &self.scope,
-            &latest.snapshot_id,
-            &RollbackOptions::default(),
-        ) {
-            Ok(report) => Ok(Some(format!("Rolled back {}", report.restored_snapshot_id))),
+            .rollback_sync(&self.scope, &target_id, &RollbackOptions::default())
+        {
+            Ok(report) => Ok(Some(format!(
+                "Rolled back {} ({} restored, {} removed)",
+                report.restored_snapshot_id, report.restored_targets, report.removed_targets
+            ))),
             Err(StoreError::RollbackDrift { count, .. }) => Err(format!(
                 "Rollback blocked: {count} target(s) changed since the backup"
             )),

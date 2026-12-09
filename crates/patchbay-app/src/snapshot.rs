@@ -170,15 +170,43 @@ pub enum OpClass {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiffKind {
+    Hunk,
     Context,
     Add,
     Del,
+    Meta,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiffRow {
     pub kind: DiffKind,
+    pub old_line: Option<usize>,
+    pub new_line: Option<usize>,
     pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DiffPayload {
+    File {
+        additions: usize,
+        deletions: usize,
+        rows: Vec<DiffRow>,
+    },
+    Symlink {
+        target: String,
+        old_source: Option<String>,
+        new_source: Option<String>,
+    },
+    DirCopy {
+        target: String,
+        added_files: Vec<String>,
+        removed_files: Vec<String>,
+        modified_files: Vec<String>,
+        skill_md_additions: usize,
+        skill_md_deletions: usize,
+        skill_md_rows: Vec<DiffRow>,
+    },
+    Summary(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -187,19 +215,36 @@ pub struct OpRow {
     pub tag: &'static str,
     pub class: OpClass,
     pub agent: AgentId,
+    pub resource_kind: ResourceKind,
+    pub title: String,
     pub path: String,
     pub note: Option<&'static str>,
-    pub diff: Vec<DiffRow>,
+    pub additions: usize,
+    pub deletions: usize,
+    pub payload: DiffPayload,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConflictRow {
     pub key: String,
     pub agent: AgentId,
+    pub resource_kind: ResourceKind,
+    pub title: String,
     pub path: String,
     pub target_path: PathBuf,
+    pub kind_label: &'static str,
     pub message: String,
     pub adoptable: bool,
+    pub payload: Option<DiffPayload>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupCard {
+    pub snapshot_id: String,
+    pub created_at_unix_secs: u64,
+    pub reason: String,
+    pub agents: Vec<AgentId>,
+    pub target_count: usize,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -234,6 +279,7 @@ pub struct AppSnapshot {
     pub gemini_bytes: usize,
     pub gemini_cap: usize,
     pub review: ReviewModel,
+    pub backups: Vec<BackupCard>,
     pub latest_backup: Option<String>,
 }
 
@@ -451,6 +497,17 @@ pub fn build_snapshot(input: &BuildInput<'_>, baseline: &mut PromptBaseline) -> 
         .filter_map(|g| unmanaged_card(ctx, g))
         .collect();
 
+    let backup_cards: Vec<BackupCard> = backups
+        .iter()
+        .map(|b| BackupCard {
+            snapshot_id: b.snapshot_id.clone(),
+            created_at_unix_secs: b.created_at_unix_secs,
+            reason: b.reason.clone(),
+            agents: b.agents.iter().copied().collect(),
+            target_count: b.target_count,
+        })
+        .collect();
+
     AppSnapshot {
         loaded: true,
         store_path: tilde(ctx, &ctx.patchbay_dir),
@@ -462,7 +519,8 @@ pub fn build_snapshot(input: &BuildInput<'_>, baseline: &mut PromptBaseline) -> 
         gemini_bytes,
         gemini_cap: ANTIGRAVITY_MAX_PROMPT_BYTES,
         review: review_model(ctx, store, plan, plan_id),
-        latest_backup: backups.first().map(|b| b.snapshot_id.clone()),
+        latest_backup: backup_cards.first().map(|b| b.snapshot_id.clone()),
+        backups: backup_cards,
     }
 }
 
@@ -579,24 +637,39 @@ fn review_model(
         } else {
             None
         };
+        let (payload, additions, deletions) = diff_payload(ctx, &op.diff);
         model.ops.push(OpRow {
             key: row_key(ctx, op.agent, &op.target_path),
             tag: op_tag(&op.kind),
             class,
             agent: op.agent,
+            resource_kind: op.resource_kind,
+            title: target_title(op.slug.as_ref(), &op.target_path),
             path: tilde(ctx, &op.target_path),
             note,
-            diff: diff_rows(ctx, &op.diff),
+            additions,
+            deletions,
+            payload,
         });
     }
     for conflict in &plan.conflicts {
+        let kind_label = match conflict.kind {
+            patchbay_core::ConflictKind::UnmanagedExists => "Unmanaged target",
+            patchbay_core::ConflictKind::ManagedDrift => "External drift",
+            patchbay_core::ConflictKind::UnexpectedEntryKind => "Unexpected entry",
+        };
+        let payload = conflict.diff.as_ref().map(|diff| diff_payload(ctx, diff).0);
         model.conflicts.push(ConflictRow {
             key: row_key(ctx, conflict.agent, &conflict.target_path),
             agent: conflict.agent,
+            resource_kind: conflict.resource_kind,
+            title: target_title(conflict.slug.as_ref(), &conflict.target_path),
             path: tilde(ctx, &conflict.target_path),
             target_path: conflict.target_path.clone(),
+            kind_label,
             message: conflict.message.clone(),
             adoptable: conflict.kind == patchbay_core::ConflictKind::UnmanagedExists,
+            payload,
         });
     }
     model.warnings = plan.warnings.iter().map(|w| w.message.clone()).collect();
@@ -604,6 +677,15 @@ fn review_model(
         .warnings
         .extend(store.diagnostics.iter().map(|d| d.message.clone()));
     model
+}
+
+fn target_title(slug: Option<&Slug>, path: &Path) -> String {
+    if let Some(slug) = slug {
+        return slug.as_str().to_owned();
+    }
+    path.file_name()
+        .map(|f| f.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
 }
 
 /// Stable element key for a target row (no `/`, which Rune reads as a key path separator).
@@ -641,32 +723,38 @@ fn op_tag(kind: &SyncOpKind) -> &'static str {
     }
 }
 
-fn diff_rows(ctx: &PathContext, diff: &TargetDiff) -> Vec<DiffRow> {
-    let row = |kind, text: String| DiffRow { kind, text };
-    let mut rows = Vec::new();
+fn diff_payload(ctx: &PathContext, diff: &TargetDiff) -> (DiffPayload, usize, usize) {
     match diff {
-        TargetDiff::File(file) => push_file_diff(&mut rows, file),
+        TargetDiff::File(file) => {
+            let mut rows = Vec::new();
+            push_file_diff(&mut rows, file);
+            truncate_diff_rows(&mut rows);
+            (
+                DiffPayload::File {
+                    additions: file.additions,
+                    deletions: file.deletions,
+                    rows,
+                },
+                file.additions,
+                file.deletions,
+            )
+        }
         TargetDiff::Symlink {
             path,
             old_target,
             new_target,
         } => {
-            rows.push(row(
-                DiffKind::Context,
-                format!("target: {}", tilde(ctx, path)),
-            ));
-            if let Some(old) = old_target {
-                rows.push(row(
-                    DiffKind::Del,
-                    format!("- symlink -> {}", tilde(ctx, old)),
-                ));
-            }
-            if let Some(new) = new_target {
-                rows.push(row(
-                    DiffKind::Add,
-                    format!("+ symlink -> {}", tilde(ctx, new)),
-                ));
-            }
+            let additions = usize::from(new_target.is_some());
+            let deletions = usize::from(old_target.is_some());
+            (
+                DiffPayload::Symlink {
+                    target: tilde(ctx, path),
+                    old_source: old_target.as_deref().map(|p| tilde(ctx, p)),
+                    new_source: new_target.as_deref().map(|p| tilde(ctx, p)),
+                },
+                additions,
+                deletions,
+            )
         }
         TargetDiff::DirCopy {
             path,
@@ -675,55 +763,104 @@ fn diff_rows(ctx: &PathContext, diff: &TargetDiff) -> Vec<DiffRow> {
             modified_files,
             skill_md_diff,
         } => {
-            rows.push(row(
-                DiffKind::Context,
-                format!("target: {}", tilde(ctx, path)),
-            ));
-            for f in added_files {
-                rows.push(row(DiffKind::Add, format!("+ {}", f.display())));
-            }
-            for f in removed_files {
-                rows.push(row(DiffKind::Del, format!("- {}", f.display())));
-            }
-            for f in modified_files {
-                rows.push(row(DiffKind::Context, format!("~ {}", f.display())));
-            }
-            if let Some(file) = skill_md_diff {
-                push_file_diff(&mut rows, file);
-            }
+            let mut skill_md_rows = Vec::new();
+            let (skill_md_additions, skill_md_deletions) = match skill_md_diff {
+                Some(file) => {
+                    push_file_diff(&mut skill_md_rows, file);
+                    truncate_diff_rows(&mut skill_md_rows);
+                    (file.additions, file.deletions)
+                }
+                None => (0, 0),
+            };
+            let additions = added_files.len() + skill_md_additions;
+            let deletions = removed_files.len() + skill_md_deletions;
+            (
+                DiffPayload::DirCopy {
+                    target: tilde(ctx, path),
+                    added_files: added_files
+                        .iter()
+                        .map(|f| f.display().to_string())
+                        .collect(),
+                    removed_files: removed_files
+                        .iter()
+                        .map(|f| f.display().to_string())
+                        .collect(),
+                    modified_files: modified_files
+                        .iter()
+                        .map(|f| f.display().to_string())
+                        .collect(),
+                    skill_md_additions,
+                    skill_md_deletions,
+                    skill_md_rows,
+                },
+                additions,
+                deletions,
+            )
         }
         TargetDiff::Summary { description, .. } => {
-            rows.push(row(DiffKind::Context, description.clone()));
+            (DiffPayload::Summary(description.clone()), 0, 0)
         }
     }
+}
+
+fn truncate_diff_rows(rows: &mut Vec<DiffRow>) {
     if rows.len() > DIFF_MAX_LINES {
         let hidden = rows.len() - DIFF_MAX_LINES;
         rows.truncate(DIFF_MAX_LINES);
-        rows.push(row(DiffKind::Context, format!("… {hidden} more line(s)")));
+        rows.push(DiffRow {
+            kind: DiffKind::Meta,
+            old_line: None,
+            new_line: None,
+            text: format!("… {hidden} more line(s)"),
+        });
     }
-    rows
 }
 
 fn push_file_diff(rows: &mut Vec<DiffRow>, file: &patchbay_core::FileDiff) {
     for hunk in &file.hunks {
         rows.push(DiffRow {
-            kind: DiffKind::Context,
+            kind: DiffKind::Hunk,
+            old_line: None,
+            new_line: None,
             text: format!(
                 "@@ -{},{} +{},{} @@",
                 hunk.old_start, hunk.old_len, hunk.new_start, hunk.new_len
             ),
         });
+        let mut old_ln = hunk.old_start;
+        let mut new_ln = hunk.new_start;
         for line in &hunk.lines {
-            let text = line.text.trim_end_matches('\n');
-            let (kind, prefix) = match line.kind {
-                DiffLineKind::Insert => (DiffKind::Add, '+'),
-                DiffLineKind::Delete => (DiffKind::Del, '-'),
-                DiffLineKind::Context => (DiffKind::Context, ' '),
-            };
-            rows.push(DiffRow {
-                kind,
-                text: format!("{prefix} {text}"),
-            });
+            let text = line.text.trim_end_matches('\n').to_owned();
+            match line.kind {
+                DiffLineKind::Insert => {
+                    rows.push(DiffRow {
+                        kind: DiffKind::Add,
+                        old_line: None,
+                        new_line: Some(new_ln),
+                        text,
+                    });
+                    new_ln += 1;
+                }
+                DiffLineKind::Delete => {
+                    rows.push(DiffRow {
+                        kind: DiffKind::Del,
+                        old_line: Some(old_ln),
+                        new_line: None,
+                        text,
+                    });
+                    old_ln += 1;
+                }
+                DiffLineKind::Context => {
+                    rows.push(DiffRow {
+                        kind: DiffKind::Context,
+                        old_line: Some(old_ln),
+                        new_line: Some(new_ln),
+                        text,
+                    });
+                    old_ln += 1;
+                    new_ln += 1;
+                }
+            }
         }
     }
 }
