@@ -63,6 +63,19 @@ pub enum Command {
         agent: AgentId,
         enabled: bool,
     },
+    /// Creates or updates a canonical prompt module (`prompts/<slug>.md`).
+    SavePrompt {
+        slug: Slug,
+        markdown: String,
+    },
+    /// Deletes a canonical prompt module after backing it up.
+    DeletePrompt {
+        slug: Slug,
+    },
+    /// Reorders canonical prompt modules according to `ordered` (`10, 20, 30, ...`).
+    ReorderPrompts {
+        ordered: Vec<Slug>,
+    },
     /// Imports one unmanaged skill group using the default enablement rules.
     ImportSkill {
         slug: Slug,
@@ -91,6 +104,9 @@ impl Command {
             Command::Rescan => Activity::Scanning,
             Command::SetSkillEnabled { .. }
             | Command::SetPromptEnabled { .. }
+            | Command::SavePrompt { .. }
+            | Command::DeletePrompt { .. }
+            | Command::ReorderPrompts { .. }
             | Command::ApproveUnmanaged { .. } => Activity::Updating,
             Command::ImportSkill { .. }
             | Command::ImportCandidate { .. }
@@ -309,6 +325,21 @@ impl Engine {
                 .set_prompt_enabled(&self.scope, &slug, agent, enabled)
                 .map(|_| None)
                 .map_err(|e| format!("Toggle failed: {e}")),
+            Command::SavePrompt { slug, markdown } => self
+                .store
+                .save_prompt(&self.scope, &slug, &markdown)
+                .map(|saved| Some(format!("Saved {}", saved.slug)))
+                .map_err(|e| format!("Save failed: {e}")),
+            Command::DeletePrompt { slug } => self
+                .store
+                .delete_prompt(&self.scope, &slug)
+                .map(|_| Some(format!("Deleted {slug}")))
+                .map_err(|e| format!("Delete failed: {e}")),
+            Command::ReorderPrompts { ordered } => self
+                .store
+                .reorder_prompts(&self.scope, &ordered)
+                .map(|_| None)
+                .map_err(|e| format!("Reorder failed: {e}")),
             Command::ImportSkill { slug } => self.import_groups(&BTreeSet::from([slug])),
             Command::ImportAllSafe => {
                 let slugs: BTreeSet<Slug> = self
