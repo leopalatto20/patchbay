@@ -374,3 +374,52 @@ fn activity_labels() {
         "Applying…"
     );
 }
+
+#[test]
+fn save_reorder_and_delete_prompts() {
+    let (_tmp, ctx) = fixture_home();
+    let mut worker = Worker::spawn(ctx.clone()).unwrap();
+    let (snap, _) = run(&mut worker, Command::Rescan);
+    assert_eq!(snap.prompts.len(), 2);
+
+    // Save a new module with passthrough Kiro frontmatter.
+    let style = Slug::new("rust-style").unwrap();
+    let (snap, notice) = run(
+        &mut worker,
+        Command::SavePrompt {
+            slug: style.clone(),
+            markdown: "---\ntitle: Rust Style\ninclusion: always\n---\n# Rust Style\nNo unwrap.\n"
+                .to_owned(),
+        },
+    );
+    assert_eq!(notice, Some(Notice::Info("Saved rust-style".to_owned())));
+    let created = snap
+        .prompts
+        .iter()
+        .find(|p| p.slug == style)
+        .expect("saved prompt in snapshot");
+    assert_eq!(created.title, "Rust Style");
+    assert_eq!(created.kiro_filename, "patchbay-rust-style.md");
+    assert!(created.kiro_rendered.contains("inclusion: always"));
+    assert!(!created.kiro_rendered.contains("title:"));
+
+    // Reorder: move rust-style to the front.
+    let (snap, notice) = run(
+        &mut worker,
+        Command::ReorderPrompts {
+            ordered: vec![
+                style.clone(),
+                Slug::new("base-rules").unwrap(),
+                Slug::new("security").unwrap(),
+            ],
+        },
+    );
+    assert!(notice.is_none(), "{notice:?}");
+    let order: Vec<&str> = snap.prompts.iter().map(|p| p.slug.as_str()).collect();
+    assert_eq!(order, ["rust-style", "base-rules", "security"]);
+
+    // Delete rust-style.
+    let (snap, notice) = run(&mut worker, Command::DeletePrompt { slug: style });
+    assert_eq!(notice, Some(Notice::Info("Deleted rust-style".to_owned())));
+    assert_eq!(snap.prompts.len(), 2);
+}

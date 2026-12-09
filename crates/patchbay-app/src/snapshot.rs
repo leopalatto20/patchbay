@@ -7,12 +7,13 @@ use std::path::{Path, PathBuf};
 
 use patchbay_adapters::{
     ANTIGRAVITY_MAX_PROMPT_BYTES, DiscoveredSkill, DiscoveryDiagnosticKind, DiscoveryReport,
-    DiscoverySource, EntryLinkKind, GroupRelation, Ownership, SkillGroup, is_skill_entry_eligible,
-    pick_preferred_skill_entry, render_single_file_prompts,
+    DiscoverySource, EntryLinkKind, GroupRelation, MANAGED_PROMPT_FILE_PREFIX, Ownership,
+    SkillGroup, is_skill_entry_eligible, pick_preferred_skill_entry, render_single_file_prompts,
 };
 use patchbay_core::{
-    AgentId, DiffLineKind, PathContext, ResourceKind, Slug, StoreSnapshot, SyncBackupSummary,
-    SyncOpKind, SyncPlan, SyncStrategy, TargetDiff,
+    AgentId, DiffLineKind, PathContext, PromptModule, ResourceKind, Slug, StoreSnapshot,
+    SyncBackupSummary, SyncOpKind, SyncPlan, SyncStrategy, TargetDiff, normalize_markdown_newlines,
+    parse_prompt_md, render_prompt_with_passthrough_frontmatter,
 };
 
 const PREVIEW_MAX_LINES: usize = 14;
@@ -126,8 +127,38 @@ pub struct PromptCard {
     pub title: String,
     pub position: usize,
     pub bytes: usize,
+    pub body: String,
+    pub raw_markdown: String,
+    pub kiro_filename: String,
+    pub kiro_rendered: String,
     pub enabled: AgentFlags,
     pub dirty: AgentFlags,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnmanagedSteeringFile {
+    pub filename: String,
+    pub path: String,
+    pub bytes: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PromptTargets {
+    pub antigravity_path: String,
+    pub opencode_path: String,
+    pub kiro_dir: String,
+    pub kiro_unmanaged: Vec<UnmanagedSteeringFile>,
+}
+
+impl Default for PromptTargets {
+    fn default() -> Self {
+        Self {
+            antigravity_path: "~/.gemini/config/GEMINI.md".to_owned(),
+            opencode_path: "~/.config/opencode/AGENTS.md".to_owned(),
+            kiro_dir: "~/.kiro/steering/".to_owned(),
+            kiro_unmanaged: Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -199,6 +230,7 @@ pub struct AppSnapshot {
     pub skills: Vec<SkillCard>,
     pub unmanaged: Vec<UnmanagedCard>,
     pub prompts: Vec<PromptCard>,
+    pub prompt_targets: PromptTargets,
     pub gemini_bytes: usize,
     pub gemini_cap: usize,
     pub review: ReviewModel,
@@ -361,11 +393,19 @@ pub fn build_snapshot(input: &BuildInput<'_>, baseline: &mut PromptBaseline) -> 
                     }
                 };
             }
+            let kiro_filename = format!("{MANAGED_PROMPT_FILE_PREFIX}{}.md", prompt.slug.as_str());
+            let kiro_rendered =
+                render_prompt_with_passthrough_frontmatter(&prompt.frontmatter_extra, &prompt.body)
+                    .unwrap_or_else(|_| normalize_markdown_newlines(&prompt.body));
             PromptCard {
                 slug: prompt.slug.clone(),
                 title: prompt.title.clone(),
                 position: position + 1,
                 bytes: prompt.body.len(),
+                body: prompt.body.clone(),
+                raw_markdown: prompt.raw_markdown.clone(),
+                kiro_filename,
+                kiro_rendered,
                 enabled,
                 dirty,
             }
@@ -377,6 +417,30 @@ pub fn build_snapshot(input: &BuildInput<'_>, baseline: &mut PromptBaseline) -> 
         0
     } else {
         render_single_file_prompts(&ag_prompts).len()
+    };
+
+    let kiro_unmanaged = report
+        .agents
+        .iter()
+        .find(|a| a.agent == AgentId::Kiro)
+        .map(|kiro| {
+            kiro.prompts
+                .iter()
+                .filter(|p| p.ownership == Ownership::Unmanaged)
+                .map(|p| UnmanagedSteeringFile {
+                    filename: p.raw_name.clone(),
+                    path: tilde(ctx, &p.path),
+                    bytes: p.byte_len.unwrap_or(0),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let prompt_targets = PromptTargets {
+        antigravity_path: tilde(ctx, &ctx.home_dir.join(".gemini/config/GEMINI.md")),
+        opencode_path: tilde(ctx, &ctx.home_dir.join(".config/opencode/AGENTS.md")),
+        kiro_dir: format!("{}/", tilde(ctx, &ctx.home_dir.join(".kiro/steering"))),
+        kiro_unmanaged,
     };
 
     let canonical: BTreeSet<&Slug> = store.skills.iter().map(|s| s.slug()).collect();
@@ -394,6 +458,7 @@ pub fn build_snapshot(input: &BuildInput<'_>, baseline: &mut PromptBaseline) -> 
         skills,
         unmanaged,
         prompts,
+        prompt_targets,
         gemini_bytes,
         gemini_cap: ANTIGRAVITY_MAX_PROMPT_BYTES,
         review: review_model(ctx, store, plan, plan_id),
@@ -719,4 +784,85 @@ fn preview_text(raw: &str) -> String {
         out.push_str("\n…");
     }
     out
+}
+
+/// Live preview of one Kiro steering file (`patchbay-<slug>.md`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KiroPreviewFile {
+    pub slug: Slug,
+    pub title: String,
+    pub filename: String,
+    pub rendered: String,
+    pub bytes: usize,
+    pub dirty: bool,
+}
+
+/// Renders the exact single-file output (`GEMINI.md` or `AGENTS.md`) for an agent,
+/// applying an optional unsaved editor draft `(slug, raw_markdown)` on top of `prompts`.
+pub fn render_live_single_file(
+    prompts: &[PromptCard],
+    enabled: impl Fn(&PromptCard) -> bool,
+    draft: Option<(&Slug, &str)>,
+) -> (String, usize) {
+    let mut modules: Vec<PromptModule> = Vec::new();
+    for card in prompts {
+        if !enabled(card) {
+            continue;
+        }
+        let body = match draft {
+            Some((draft_slug, raw)) if draft_slug == &card.slug => parse_prompt_md(&card.slug, raw)
+                .map(|(_, _, body)| body)
+                .unwrap_or_else(|_| raw.to_owned()),
+            _ => card.body.clone(),
+        };
+        modules.push(PromptModule {
+            slug: card.slug.clone(),
+            title: card.title.clone(),
+            order: card.position as u32,
+            body,
+            raw_markdown: String::new(),
+            frontmatter_extra: BTreeMap::new(),
+            enabled: BTreeSet::new(),
+            source_path: PathBuf::new(),
+        });
+    }
+    let count = modules.len();
+    let refs: Vec<&PromptModule> = modules.iter().collect();
+    (render_single_file_prompts(&refs), count)
+}
+
+/// Builds the live per-file preview list for Kiro (`~/.kiro/steering/patchbay-<slug>.md`),
+/// applying an optional unsaved editor draft `(slug, raw_markdown)`.
+pub fn render_live_kiro_files(
+    prompts: &[PromptCard],
+    enabled: impl Fn(&PromptCard) -> bool,
+    draft: Option<(&Slug, &str)>,
+) -> Vec<KiroPreviewFile> {
+    let kiro_idx = agent_index(AgentId::Kiro);
+    prompts
+        .iter()
+        .filter(|card| enabled(card))
+        .map(|card| {
+            let (rendered, draft_dirty) = match draft {
+                Some((draft_slug, raw)) if draft_slug == &card.slug => {
+                    let text = parse_prompt_md(&card.slug, raw)
+                        .and_then(|(fm, _, body)| {
+                            render_prompt_with_passthrough_frontmatter(&fm.extra, &body)
+                        })
+                        .unwrap_or_else(|_| normalize_markdown_newlines(raw));
+                    (text, raw != card.raw_markdown)
+                }
+                _ => (card.kiro_rendered.clone(), false),
+            };
+            let bytes = rendered.len();
+            KiroPreviewFile {
+                slug: card.slug.clone(),
+                title: card.title.clone(),
+                filename: card.kiro_filename.clone(),
+                rendered,
+                bytes,
+                dirty: card.dirty[kiro_idx] || draft_dirty,
+            }
+        })
+        .collect()
 }

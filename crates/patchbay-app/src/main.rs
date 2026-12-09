@@ -39,6 +39,16 @@ fn main() {
         scenes: &[
             ("skills", |s: &mut State| s.view = state::View::Skills),
             ("prompts", |s: &mut State| s.view = state::View::Prompts),
+            ("prompts-preview", |s: &mut State| {
+                s.view = state::View::Prompts;
+                s.prompt_pane = state::PromptPane::Preview;
+                s.preview_agent = patchbay_core::AgentId::Antigravity;
+            }),
+            ("prompts-kiro", |s: &mut State| {
+                s.view = state::View::Prompts;
+                s.prompt_pane = state::PromptPane::Preview;
+                s.preview_agent = patchbay_core::AgentId::Kiro;
+            }),
             ("review", |s: &mut State| s.view = state::View::Review),
         ],
         setup: Some(state::setup),

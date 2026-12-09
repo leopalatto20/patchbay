@@ -155,6 +155,7 @@ pub enum ButtonKind {
     Default,
     Primary,
     Soft,
+    Danger,
 }
 
 /// Text button. Disabled buttons render dimmed and carry no handler.
@@ -177,6 +178,12 @@ pub fn button(
             p.fg,
             p.primary.alpha(0.4),
             p.primary.alpha(0.24),
+        ),
+        ButtonKind::Danger => (
+            p.destructive.alpha(0.14),
+            p.destructive,
+            p.destructive.alpha(0.4),
+            p.destructive.alpha(0.24),
         ),
     };
     let mut b = row()
