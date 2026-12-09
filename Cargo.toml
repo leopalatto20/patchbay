@@ -17,6 +17,7 @@ patchbay-core = { path = "crates/patchbay-core" }
 patchbay-adapters = { path = "crates/patchbay-adapters" }
 rune = { git = "https://github.com/anomalyco/rune", rev = "40da3c0d2b0d8a1bb8f34e13a39c4f874a0d0767" }
 blake3 = "1"
+clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_yaml_ng = "0.10"
 similar = "2"
