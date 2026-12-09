@@ -423,3 +423,35 @@ fn save_reorder_and_delete_prompts() {
     assert_eq!(notice, Some(Notice::Info("Deleted rust-style".to_owned())));
     assert_eq!(snap.prompts.len(), 2);
 }
+
+#[test]
+fn rollback_specific_snapshot_by_id() {
+    let (_tmp, ctx) = fixture_home();
+    let mut worker = Worker::spawn(ctx.clone()).unwrap();
+    let (snap, _) = run(&mut worker, Command::Rescan);
+    let initial_ops = snap.review.ops.len();
+    assert!(initial_ops >= 1);
+
+    let (snap, _) = run(
+        &mut worker,
+        Command::ApplySync {
+            expected_plan_id: snap.review.plan_id,
+        },
+    );
+    assert_eq!(snap.backups.len(), 1);
+    let backup_id = snap.backups[0].snapshot_id.clone();
+
+    let (snap, notice) = run(
+        &mut worker,
+        Command::RollbackSnapshot {
+            snapshot_id: backup_id.clone(),
+        },
+    );
+    assert!(
+        matches!(notice, Some(Notice::Info(ref m)) if m.contains(&backup_id)),
+        "{notice:?}"
+    );
+    assert_eq!(snap.review.ops.len(), initial_ops);
+    // Rollback creates a safety snapshot, so backup history grows.
+    assert!(snap.backups.len() >= 2);
+}
