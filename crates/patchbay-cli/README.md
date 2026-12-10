@@ -8,6 +8,8 @@ Thin command-line interface for PatchBay.
 
 ## Subcommands
 
+Invoking `patchbay` with no subcommand defaults to `discover`. `--agent` is repeatable and accepts `antigravity`, `opencode`, or `kiro`.
+
 - `patchbay discover` — read-only scan of Antigravity, OpenCode, Kiro, and `~/.agents/skills/`.
 - `patchbay status [--agent <agent>]` — read-only summary of detected agents, managed vs. unmanaged skills/prompts, pending syncs, drift, and retained backups.
 - `patchbay import [--dry-run] [--replace | --fail-on-conflict] [--disabled] [--include-external-symlinks]` — pull discovered skills and global prompts into PatchBay's canonical store.

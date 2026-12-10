@@ -211,61 +211,6 @@ fn apply_safe_permissions(_dst: &Path, _src_meta: &fs::Metadata) -> Result<()> {
     Ok(())
 }
 
-/// Enumerates all regular supporting files inside a canonical skill directory,
-/// returning sorted relative paths excluding the top-level `SKILL.md`.
-///
-/// Rejects any symlink encountered inside the skill tree.
-pub(crate) fn list_supporting_files(skill_dir: &Path) -> Result<Vec<PathBuf>> {
-    let mut files = Vec::new();
-    collect_supporting_files(skill_dir, Path::new(""), &mut files)?;
-    files.sort();
-    Ok(files)
-}
-
-fn collect_supporting_files(
-    skill_root: &Path,
-    rel_dir: &Path,
-    out: &mut Vec<PathBuf>,
-) -> Result<()> {
-    let cur = if rel_dir.as_os_str().is_empty() {
-        skill_root.to_path_buf()
-    } else {
-        skill_root.join(rel_dir)
-    };
-
-    let mut entries = Vec::new();
-    for entry in fs::read_dir(&cur).map_err(|err| StoreError::io("read_dir", &cur, err))? {
-        let entry = entry.map_err(|err| StoreError::io("read_dir entry", &cur, err))?;
-        entries.push(entry);
-    }
-    entries.sort_by_key(|e| e.file_name());
-
-    for entry in entries {
-        let name = entry.file_name();
-        let full_path = entry.path();
-        let rel_path = if rel_dir.as_os_str().is_empty() {
-            PathBuf::from(&name)
-        } else {
-            rel_dir.join(&name)
-        };
-
-        let meta = fs::symlink_metadata(&full_path)
-            .map_err(|err| StoreError::io("symlink_metadata", &full_path, err))?;
-        let ft = meta.file_type();
-
-        if ft.is_symlink() {
-            return Err(StoreError::SymlinkEncountered { path: full_path });
-        }
-        if ft.is_dir() {
-            collect_supporting_files(skill_root, &rel_path, out)?;
-        } else if ft.is_file() && rel_path != Path::new("SKILL.md") {
-            out.push(rel_path);
-        }
-    }
-
-    Ok(())
-}
-
 /// Safely removes a directory by renaming it into `tmp_dir` on the same filesystem,
 /// then deleting the staged copy.
 pub(crate) fn remove_dir_via_tmp(target: &Path, tmp_dir: &Path) -> Result<()> {

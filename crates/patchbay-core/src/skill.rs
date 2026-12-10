@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
 
 use crate::error::FrontmatterError;
-use crate::frontmatter::{parse_yaml_mapping, split_frontmatter};
+use crate::frontmatter::{extract_required_string, parse_yaml_mapping, split_frontmatter};
 use crate::model::AgentId;
 use crate::slug::Slug;
 
@@ -81,23 +81,4 @@ pub fn parse_skill_md(raw: &str) -> Result<(SkillFrontmatter, String), Frontmatt
         },
         split.body.to_owned(),
     ))
-}
-
-fn extract_required_string(
-    map: &mut BTreeMap<String, Value>,
-    field: &'static str,
-) -> Result<String, FrontmatterError> {
-    let value = map
-        .remove(field)
-        .ok_or(FrontmatterError::MissingField(field))?;
-    let Value::String(s) = value else {
-        return Err(FrontmatterError::InvalidFieldType {
-            field,
-            expected: "string",
-        });
-    };
-    if s.trim().is_empty() {
-        return Err(FrontmatterError::EmptyField(field));
-    }
-    Ok(s)
 }

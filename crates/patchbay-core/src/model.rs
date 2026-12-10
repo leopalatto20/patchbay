@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::fmt;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -6,6 +7,23 @@ use serde::{Deserialize, Serialize};
 use crate::error::StoreDiagnostic;
 use crate::prompt::PromptModule;
 use crate::skill::Skill;
+
+/// Kind of canonical resource managed by `PatchbayStore`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ResourceKind {
+    Skill,
+    Prompt,
+}
+
+impl fmt::Display for ResourceKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ResourceKind::Skill => f.write_str("skill"),
+            ResourceKind::Prompt => f.write_str("prompt"),
+        }
+    }
+}
 
 /// Supported coding agents in PatchBay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]

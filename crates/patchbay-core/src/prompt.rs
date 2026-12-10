@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use serde_yaml_ng::Value;
 
 use crate::error::FrontmatterError;
-use crate::frontmatter::{parse_yaml_mapping, split_frontmatter};
+use crate::frontmatter::{extract_optional_string, parse_yaml_mapping, split_frontmatter};
 use crate::model::AgentId;
 use crate::slug::Slug;
 
@@ -48,21 +48,7 @@ pub fn parse_prompt_md(
     let frontmatter = match split.yaml {
         Some(yaml) => {
             let mut map = parse_yaml_mapping(yaml)?;
-            let title = match map.remove("title") {
-                None => None,
-                Some(Value::String(s)) => {
-                    if s.trim().is_empty() {
-                        return Err(FrontmatterError::EmptyField("title"));
-                    }
-                    Some(s)
-                }
-                Some(_) => {
-                    return Err(FrontmatterError::InvalidFieldType {
-                        field: "title",
-                        expected: "string",
-                    });
-                }
-            };
+            let title = extract_optional_string(&mut map, "title")?;
             PromptFrontmatter { title, extra: map }
         }
         None => PromptFrontmatter::default(),

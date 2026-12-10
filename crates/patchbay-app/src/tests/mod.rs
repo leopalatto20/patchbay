@@ -1,7 +1,10 @@
 //! Shared fixtures for headless UI and worker tests. Every test uses a temp `PathContext`;
 //! nothing reads or writes the real `$HOME`.
 
-mod ui_tests;
+mod fixtures;
+mod prompts_ui_tests;
+mod review_ui_tests;
+mod skills_ui_tests;
 mod worker_tests;
 
 use std::fs;
@@ -140,4 +143,23 @@ pub fn settle(rt: &mut Runtime<State>) {
     }
     rt.settle_all();
     rt.frame(1.0 / 60.0);
+}
+
+pub fn exists(rt: &Runtime<State>, key: &str) -> bool {
+    rt.find(key).is_some()
+}
+
+pub fn label_of(rt: &Runtime<State>, key: &str) -> Option<String> {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+        .and_then(|e| e.text.or(e.label))
+}
+
+pub fn target_of(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+        .unwrap_or_else(|| panic!("missing element {key}"))
+        .target
 }

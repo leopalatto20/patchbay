@@ -86,3 +86,31 @@ fn strip_line_ending(line: &str) -> &str {
     let line = line.strip_suffix('\n').unwrap_or(line);
     line.strip_suffix('\r').unwrap_or(line)
 }
+
+/// Removes and validates a required non-empty string field from a YAML frontmatter mapping.
+pub(crate) fn extract_required_string(
+    map: &mut BTreeMap<String, Value>,
+    field: &'static str,
+) -> Result<String, FrontmatterError> {
+    extract_optional_string(map, field)?.ok_or(FrontmatterError::MissingField(field))
+}
+
+/// Removes and validates an optional non-empty string field from a YAML frontmatter mapping.
+pub(crate) fn extract_optional_string(
+    map: &mut BTreeMap<String, Value>,
+    field: &'static str,
+) -> Result<Option<String>, FrontmatterError> {
+    match map.remove(field) {
+        None => Ok(None),
+        Some(Value::String(s)) => {
+            if s.trim().is_empty() {
+                return Err(FrontmatterError::EmptyField(field));
+            }
+            Ok(Some(s))
+        }
+        Some(_) => Err(FrontmatterError::InvalidFieldType {
+            field,
+            expected: "string",
+        }),
+    }
+}

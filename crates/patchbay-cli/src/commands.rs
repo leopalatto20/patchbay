@@ -1,11 +1,8 @@
 use std::io::{self, ErrorKind, Write};
 use std::process::ExitCode;
 
-use patchbay_adapters::{
-    ImportConflictPolicy, ImportEnablement, ImportOptions, discover_all_for_store,
-    import_discovered, plan_sync_for_store,
-};
-use patchbay_core::{PatchbayStore, PathContext, PlanOptions, RollbackOptions, Scope, StoreError};
+use patchbay_adapters::{discover_all_for_store, import_discovered, plan_sync_for_store};
+use patchbay_core::{PatchbayStore, PathContext, PlanOptions, Scope, StoreError};
 
 use crate::cli::{
     Command, DiffArgs, ImportArgs, RollbackArgs, StatusArgs, SyncArgs, agents_to_set,
@@ -103,6 +100,7 @@ fn run_status(
         write_status_report(
             stdout,
             ctx,
+            store.is_initialized(),
             &snapshot,
             &discovery,
             &plan,
@@ -119,16 +117,7 @@ fn run_import(
     stdout: &mut impl Write,
     stderr: &mut impl Write,
 ) -> ExitCode {
-    let mut options = ImportOptions::default();
-    if args.replace {
-        options.on_conflict = ImportConflictPolicy::Replace;
-    } else if args.fail_on_conflict {
-        options.on_conflict = ImportConflictPolicy::Fail;
-    }
-    if args.disabled {
-        options.enablement = ImportEnablement::Disabled;
-    }
-    options.include_external_symlinks = args.include_external_symlinks;
+    let options = args.to_import_options();
 
     let store = PatchbayStore::new(ctx);
     let report = match discover_all_for_store(&store, ctx, &Scope::Global) {
@@ -284,16 +273,7 @@ fn run_rollback(
     }
 
     let snapshot_id = match args.snapshot_id {
-        Some(id) => {
-            if !ctx.patchbay_dir.exists() {
-                let _ = writeln!(
-                    stderr,
-                    "error: rollback failed: sync backup snapshot `{id}` not found"
-                );
-                return ExitCode::from(1);
-            }
-            id
-        }
+        Some(ref id) => id.clone(),
         None => match store.list_sync_backups(&scope) {
             Ok(backups) => match backups.into_iter().next() {
                 Some(latest) => latest.snapshot_id,
@@ -309,10 +289,7 @@ fn run_rollback(
         },
     };
 
-    let options = RollbackOptions {
-        force: args.force,
-        create_safety_snapshot: !args.no_safety_backup,
-    };
+    let options = args.to_rollback_options();
 
     match store.rollback_sync(&scope, &snapshot_id, &options) {
         Ok(report) => finish_write(write_rollback_report(stdout, &report), stderr),

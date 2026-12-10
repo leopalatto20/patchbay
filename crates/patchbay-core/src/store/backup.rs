@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::error::{ResourceKind, Result, StoreError};
+use crate::error::{Result, StoreError};
+use crate::model::ResourceKind;
 use crate::paths::ScopeLayout;
 use crate::slug::Slug;
 use crate::store::atomic::copy_tree_safe;

@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Result, StoreError};
-use crate::model::AgentId;
+use crate::model::{AgentId, AgentSettings, StoreSettings, SyncStrategy};
 use crate::slug::Slug;
-use crate::store::config::{SCHEMA_VERSION, check_schema_version, normalize_toml_output};
+use crate::toml_util::{SCHEMA_VERSION, parse_versioned_toml, serialize_toml_pretty};
 
 /// In-memory representation of a scope's `catalog.toml`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -20,6 +20,66 @@ pub(crate) struct PromptCatalogEntry {
     pub order: u32,
     pub enabled: BTreeSet<AgentId>,
 }
+
+// ---------------------------------------------------------------------------
+// config.toml
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConfigDoc {
+    schema_version: u32,
+    #[serde(default)]
+    agents: BTreeMap<AgentId, AgentConfigDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AgentConfigDto {
+    #[serde(default)]
+    skill_strategy: SyncStrategy,
+}
+
+pub(crate) fn parse_config(raw: &str, path: &Path) -> Result<StoreSettings> {
+    let doc: ConfigDoc = parse_versioned_toml(raw, path)?;
+    let agents = doc
+        .agents
+        .into_iter()
+        .map(|(agent, cfg)| {
+            (
+                agent,
+                AgentSettings {
+                    skill_strategy: cfg.skill_strategy,
+                },
+            )
+        })
+        .collect();
+    Ok(StoreSettings { agents })
+}
+
+pub(crate) fn serialize_config(settings: &StoreSettings, path: &Path) -> Result<String> {
+    let agents = settings
+        .agents
+        .iter()
+        .map(|(&agent, cfg)| {
+            (
+                agent,
+                AgentConfigDto {
+                    skill_strategy: cfg.skill_strategy,
+                },
+            )
+        })
+        .collect();
+    let doc = ConfigDoc {
+        schema_version: SCHEMA_VERSION,
+        agents,
+    };
+    serialize_toml_pretty(&doc, path)
+}
+
+// ---------------------------------------------------------------------------
+// catalog.toml & scope.toml
+// ---------------------------------------------------------------------------
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -55,12 +115,7 @@ struct ScopeDoc {
 }
 
 pub(crate) fn parse_catalog(raw: &str, path: &Path) -> Result<Catalog> {
-    check_schema_version(raw, path)?;
-    let doc: CatalogDoc = toml::from_str(raw).map_err(|err| StoreError::Config {
-        path: path.to_path_buf(),
-        message: err.to_string(),
-    })?;
-
+    let doc: CatalogDoc = parse_versioned_toml(raw, path)?;
     let skills = doc
         .skills
         .into_iter()
@@ -79,7 +134,6 @@ pub(crate) fn parse_catalog(raw: &str, path: &Path) -> Result<Catalog> {
             )
         })
         .collect();
-
     Ok(Catalog { skills, prompts })
 }
 
@@ -96,7 +150,6 @@ pub(crate) fn serialize_catalog(catalog: &Catalog, path: &Path) -> Result<String
             )
         })
         .collect();
-
     let prompts = catalog
         .prompts
         .iter()
@@ -110,19 +163,12 @@ pub(crate) fn serialize_catalog(catalog: &Catalog, path: &Path) -> Result<String
             )
         })
         .collect();
-
     let doc = CatalogDoc {
         schema_version: SCHEMA_VERSION,
         skills,
         prompts,
     };
-
-    let serialized = toml::to_string_pretty(&doc).map_err(|err| StoreError::Config {
-        path: path.to_path_buf(),
-        message: err.to_string(),
-    })?;
-
-    Ok(normalize_toml_output(serialized))
+    serialize_toml_pretty(&doc, path)
 }
 
 pub(crate) fn parse_and_verify_scope(
@@ -131,19 +177,13 @@ pub(crate) fn parse_and_verify_scope(
     project_id: &str,
     expected_root: &str,
 ) -> Result<()> {
-    check_schema_version(raw, path)?;
-    let doc: ScopeDoc = toml::from_str(raw).map_err(|err| StoreError::Config {
-        path: path.to_path_buf(),
-        message: err.to_string(),
-    })?;
-
+    let doc: ScopeDoc = parse_versioned_toml(raw, path)?;
     if doc.kind != "project" {
         return Err(StoreError::Config {
             path: path.to_path_buf(),
             message: format!("expected scope kind `project`, found `{}`", doc.kind),
         });
     }
-
     if doc.root != expected_root {
         return Err(StoreError::ScopeCollision {
             project_id: project_id.to_owned(),
@@ -151,7 +191,6 @@ pub(crate) fn parse_and_verify_scope(
             found: PathBuf::from(doc.root),
         });
     }
-
     Ok(())
 }
 
@@ -161,11 +200,5 @@ pub(crate) fn serialize_scope(normalized_root: &str, path: &Path) -> Result<Stri
         kind: "project".to_owned(),
         root: normalized_root.to_owned(),
     };
-
-    let serialized = toml::to_string_pretty(&doc).map_err(|err| StoreError::Config {
-        path: path.to_path_buf(),
-        message: err.to_string(),
-    })?;
-
-    Ok(normalize_toml_output(serialized))
+    serialize_toml_pretty(&doc, path)
 }
