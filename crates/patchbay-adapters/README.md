@@ -5,11 +5,12 @@ Coding agent adapters and discovery for PatchBay.
 ## Role
 
 `patchbay-adapters` translates between PatchBay's canonical model (`patchbay-core`) and each coding agent's on-disk conventions:
-- **`AgentAdapter` trait:** Uniform interface for agent detection, path resolution, skill discovery, and prompt target mapping.
-- **Built-in MVP adapters:**
+- **`AgentAdapter` trait (`src/adapters.rs`):** Uniform interface for agent detection, path resolution, shared-pool scanning, skill discovery, and prompt target mapping.
+- **Built-in MVP adapters (`src/adapters.rs`):**
   - `AntigravityAdapter` (`~/.gemini/config/skills/`, `GEMINI.md` with 24 KB cap)
-  - `OpenCodeAdapter` (`~/.config/opencode/skills/`, `AGENTS.md`)
+  - `OpenCodeAdapter` (`~/.config/opencode/skills/`, `AGENTS.md`, implicit `~/.agents/skills/` pool)
   - `KiroAdapter` (`~/.kiro/skills/`, `~/.kiro/steering/*.md`)
+- **Discovery, inspection, import, and rendering:** Read-only symlink-safe inspection (`src/fs_inspect.rs`), cross-agent discovery and slug grouping (`src/discovery/`), non-destructive import into `PatchbayStore` (`src/import/`), and target rendering / `plan_sync_for_store` (`src/render.rs`).
 
 ## Non-Goals
 
