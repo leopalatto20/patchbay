@@ -2,7 +2,8 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use patchbay_core::{AgentId, PathContext, PlanOptions};
+use patchbay_adapters::{ImportConflictPolicy, ImportEnablement, ImportOptions};
+use patchbay_core::{AgentId, PathContext, PlanOptions, RollbackOptions};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -143,22 +144,38 @@ pub struct ImportArgs {
     pub include_external_symlinks: bool,
 }
 
+impl ImportArgs {
+    pub fn to_import_options(&self) -> ImportOptions {
+        let mut options = ImportOptions::default();
+        if self.replace {
+            options.on_conflict = ImportConflictPolicy::Replace;
+        } else if self.fail_on_conflict {
+            options.on_conflict = ImportConflictPolicy::Fail;
+        }
+        if self.disabled {
+            options.enablement = ImportEnablement::Disabled;
+        }
+        options.include_external_symlinks = self.include_external_symlinks;
+        options
+    }
+}
+
 #[derive(Debug, Args)]
-pub struct DiffArgs {
-    /// Limit diff preview to specific agent(s) (repeatable).
+pub struct PlanArgs {
+    /// Limit operation to specific agent(s) (repeatable).
     #[arg(long = "agent", value_enum)]
     pub agents: Vec<AgentArg>,
 
-    /// Preview adopting unmanaged collisions at target paths.
+    /// Approve adopting unmanaged collisions at target paths (backed up before overwrite).
     #[arg(long)]
     pub adopt: bool,
 
-    /// Preview overwriting or removing drifted managed targets.
+    /// Approve overwriting or removing drifted managed targets (backed up before overwrite).
     #[arg(long)]
     pub force: bool,
 }
 
-impl DiffArgs {
+impl PlanArgs {
     pub fn to_plan_options(&self) -> PlanOptions {
         PlanOptions {
             agents: agents_to_set(&self.agents),
@@ -170,32 +187,30 @@ impl DiffArgs {
 }
 
 #[derive(Debug, Args)]
+pub struct DiffArgs {
+    #[command(flatten)]
+    pub plan: PlanArgs,
+}
+
+impl DiffArgs {
+    pub fn to_plan_options(&self) -> PlanOptions {
+        self.plan.to_plan_options()
+    }
+}
+
+#[derive(Debug, Args)]
 pub struct SyncArgs {
-    /// Limit sync to specific agent(s) (repeatable).
-    #[arg(long = "agent", value_enum)]
-    pub agents: Vec<AgentArg>,
+    #[command(flatten)]
+    pub plan: PlanArgs,
 
     /// Compute and print the sync plan without modifying disk or creating backups.
     #[arg(long)]
     pub dry_run: bool,
-
-    /// Approve adopting unmanaged collisions at target paths (backed up before overwrite).
-    #[arg(long)]
-    pub adopt: bool,
-
-    /// Approve overwriting or removing drifted managed targets (backed up before overwrite).
-    #[arg(long)]
-    pub force: bool,
 }
 
 impl SyncArgs {
     pub fn to_plan_options(&self) -> PlanOptions {
-        PlanOptions {
-            agents: agents_to_set(&self.agents),
-            adopt_all_unmanaged: self.adopt,
-            allow_drift: self.force,
-            ..PlanOptions::default()
-        }
+        self.plan.to_plan_options()
     }
 }
 
@@ -219,4 +234,32 @@ pub struct RollbackArgs {
     /// Skip creating a safety snapshot of current state before rolling back.
     #[arg(long)]
     pub no_safety_backup: bool,
+}
+
+impl RollbackArgs {
+    pub fn to_rollback_options(&self) -> RollbackOptions {
+        RollbackOptions {
+            force: self.force,
+            create_safety_snapshot: !self.no_safety_backup,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shell_quote_path_handles_safe_and_special_chars() {
+        assert_eq!(shell_quote_path(Path::new("/tmp/home")), "/tmp/home");
+        assert_eq!(
+            shell_quote_path(Path::new("/tmp/my home")),
+            "'/tmp/my home'"
+        );
+        assert_eq!(
+            shell_quote_path(Path::new("/tmp/o'brien")),
+            "'/tmp/o'\\''brien'"
+        );
+        assert_eq!(shell_quote_path(Path::new("")), "''");
+    }
 }
