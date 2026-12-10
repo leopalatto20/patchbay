@@ -67,13 +67,14 @@ pub fn render_adapter_targets(
         let slug = skill.slug();
         let target_path = skills_dir.join(slug.as_str());
 
-        if agent == AgentId::OpenCode && shared_skills_dir.join(slug.as_str()).exists() {
+        if adapter.scans_shared_skills_pool() && shared_skills_dir.join(slug.as_str()).exists() {
             out.warnings.push(SyncWarning {
                 agent,
                 kind: SyncWarningKind::OpenCodeSharedShadow,
                 path: target_path.clone(),
                 message: format!(
-                    "OpenCode already scans `~/.agents/skills/{slug}`; syncing a local entry may shadow or duplicate it"
+                    "{} already scans `~/.agents/skills/{slug}`; syncing a local entry may shadow or duplicate it",
+                    agent.display_name()
                 ),
             });
         }
