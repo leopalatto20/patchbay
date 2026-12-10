@@ -5,12 +5,12 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::{ResourceKind, Result, StoreError};
-use crate::model::{AgentId, Scope};
+use crate::error::{Result, StoreError};
+use crate::model::{AgentId, ResourceKind, Scope};
 use crate::paths::{ScopeLayout, StoreLayout};
 use crate::slug::Slug;
 use crate::store::atomic::{acquire_shared_lock, atomic_write_bytes};
-use crate::store::config::{SCHEMA_VERSION, check_schema_version, normalize_toml_output};
+use crate::toml_util::{SCHEMA_VERSION, parse_versioned_toml, serialize_toml_pretty};
 
 /// Filesystem kind recorded for a managed target in `manifest.toml`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -117,11 +117,7 @@ pub(crate) fn write_manifest_locked(
 }
 
 pub(crate) fn parse_manifest(raw: &str, path: &Path) -> Result<SyncManifest> {
-    check_schema_version(raw, path)?;
-    let doc: ManifestDoc = toml::from_str(raw).map_err(|err| StoreError::Config {
-        path: path.to_path_buf(),
-        message: err.to_string(),
-    })?;
+    let doc: ManifestDoc = parse_versioned_toml(raw, path)?;
 
     let mut entries = BTreeMap::new();
     for entry in doc.entries {
@@ -139,10 +135,5 @@ pub(crate) fn serialize_manifest(manifest: &SyncManifest, path: &Path) -> Result
         entries,
     };
 
-    let serialized = toml::to_string_pretty(&doc).map_err(|err| StoreError::Config {
-        path: path.to_path_buf(),
-        message: err.to_string(),
-    })?;
-
-    Ok(normalize_toml_output(serialized))
+    serialize_toml_pretty(&doc, path)
 }

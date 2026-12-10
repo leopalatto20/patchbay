@@ -1,7 +1,7 @@
 use std::path::{Component, Path, PathBuf};
 
-use crate::error::{ResourceKind, Result, StoreError};
-use crate::model::Scope;
+use crate::error::{Result, StoreError};
+use crate::model::{ResourceKind, Scope};
 use crate::slug::Slug;
 
 const PROJECT_ID_DOMAIN: &[u8] = b"patchbay-project-v1\0";

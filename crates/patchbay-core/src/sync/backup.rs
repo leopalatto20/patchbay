@@ -11,9 +11,10 @@ use crate::error::{Result, StoreError};
 use crate::model::{AgentId, Scope};
 use crate::paths::{ScopeLayout, StoreLayout};
 use crate::store::atomic::{acquire_shared_lock, atomic_write_bytes, copy_tree_safe, sync_dir};
-use crate::store::config::{SCHEMA_VERSION, check_schema_version, normalize_toml_output};
 use crate::sync::manifest::{ManagedEntry, SyncManifest};
+use crate::sync::observe::hash_dir_tree;
 use crate::sync::types::{ObservedTargetState, SyncBackupSummary};
+use crate::toml_util::{SCHEMA_VERSION, parse_versioned_toml, serialize_toml_pretty};
 
 /// Default number of sync backup snapshots retained per scope.
 pub const DEFAULT_MAX_SYNC_BACKUPS: usize = 20;
@@ -242,7 +243,7 @@ fn capture_single_target(
             .unwrap_or(data_dir)
             .join(&rel);
         copy_tree_safe(target_path, &dst, false)?;
-        let (content_hash, _) = crate::sync::planner::hash_dir_tree(target_path)?;
+        let (content_hash, _) = hash_dir_tree(target_path)?;
         return Ok(BackupEntryState::Dir {
             backup_rel_path: rel,
             content_hash,
@@ -351,17 +352,9 @@ pub(crate) fn prune_old_sync_snapshots(
 
 fn read_snapshot_doc(path: &Path) -> Result<SyncSnapshotDoc> {
     let raw = fs::read_to_string(path).map_err(|err| StoreError::io("read_to_string", path, err))?;
-    check_schema_version(&raw, path)?;
-    toml::from_str(&raw).map_err(|err| StoreError::Config {
-        path: path.to_path_buf(),
-        message: err.to_string(),
-    })
+    parse_versioned_toml(&raw, path)
 }
 
 fn serialize_snapshot_doc(doc: &SyncSnapshotDoc, path: &Path) -> Result<String> {
-    let serialized = toml::to_string_pretty(doc).map_err(|err| StoreError::Config {
-        path: path.to_path_buf(),
-        message: err.to_string(),
-    })?;
-    Ok(normalize_toml_output(serialized))
+    serialize_toml_pretty(doc, path)
 }

@@ -1,27 +1,10 @@
-use std::fmt;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::model::ResourceKind;
 use crate::slug::Slug;
-
-/// Kind of canonical resource managed by `PatchbayStore`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ResourceKind {
-    Skill,
-    Prompt,
-}
-
-impl fmt::Display for ResourceKind {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            ResourceKind::Skill => f.write_str("skill"),
-            ResourceKind::Prompt => f.write_str("prompt"),
-        }
-    }
-}
 
 /// Errors encountered while splitting or parsing Markdown YAML frontmatter.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]

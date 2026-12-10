@@ -3,8 +3,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::ResourceKind;
-use crate::model::{AgentId, Scope};
+use crate::model::{AgentId, ResourceKind, Scope};
 use crate::slug::Slug;
 use crate::sync::diff::TargetDiff;
 
