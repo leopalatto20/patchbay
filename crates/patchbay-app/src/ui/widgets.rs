@@ -1,7 +1,7 @@
 //! Palette and small reusable controls matching the LEO-43 prototype.
 
 use patchbay_core::AgentId;
-use rune::{Color, El, TextStyle, el, row, text};
+use rune::{Color, El, ScrollSpec, TextStyle, col, el, row, text};
 
 use crate::state::State;
 
@@ -288,6 +288,89 @@ pub fn code_block(p: &Palette, body: impl Into<String>) -> El {
             text(body.into())
                 .font(MONO)
                 .color(p.muted_fg)
+                .wrap()
+                .w_full(),
+        )
+}
+
+/// Small circular status/agent indicator dot.
+pub fn dot(size: f32, color: Color) -> El {
+    el().size(size, size).radius(size / 2.0).fill(color)
+}
+
+/// Compact pill identifying an agent with its colored dot.
+pub fn agent_pill(p: &Palette, agent: AgentId) -> El {
+    row()
+        .center_y()
+        .gap(5.0)
+        .px(6.0)
+        .py(1.0)
+        .radius(999.0)
+        .fill(p.secondary)
+        .border(1.0, p.border)
+        .child(dot(6.0, p.agent(agent)))
+        .child(
+            text(agent.display_name())
+                .font(TINY)
+                .color(p.muted_fg)
+                .single_line(),
+        )
+}
+
+/// Segmented tab item used inside a `role("tablist")` container.
+pub fn segment_tab(
+    p: &Palette,
+    key: impl Into<String>,
+    label: impl Into<String>,
+    active: bool,
+    on_press: impl Fn(&mut State) + 'static,
+) -> El {
+    let label = label.into();
+    row()
+        .key(key.into())
+        .role("tab")
+        .label(label.clone())
+        .checked(active)
+        .focusable(true)
+        .px(10.0)
+        .h(22.0)
+        .center()
+        .radius(4.0)
+        .fill(if active {
+            p.secondary
+        } else {
+            Color::TRANSPARENT
+        })
+        .on_press(on_press)
+        .child(
+            text(label)
+                .font(SMALL)
+                .color(if active { p.fg } else { p.muted_fg }),
+        )
+}
+
+/// Scrollable monospace preview surface that grows to fill remaining vertical space.
+pub fn scrollable_code_block(
+    p: &Palette,
+    box_key: impl Into<String>,
+    text_key: impl Into<String>,
+    body: impl Into<String>,
+) -> El {
+    col()
+        .key(box_key.into())
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .padding(12.0)
+        .radius(8.0)
+        .fill(p.code_bg)
+        .border(1.0, p.border)
+        .scroll(ScrollSpec::default())
+        .child(
+            text(body.into())
+                .key(text_key.into())
+                .font(MONO)
+                .color(p.fg)
                 .wrap()
                 .w_full(),
         )
