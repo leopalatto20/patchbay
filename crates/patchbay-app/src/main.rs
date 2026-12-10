@@ -9,7 +9,7 @@ mod worker;
 mod tests;
 
 use patchbay_core::PathContext;
-use rune::AppSpec;
+use rune::{App, AppSpec, Titlebar};
 
 use crate::snapshot::AppSnapshot;
 use crate::state::State;
@@ -34,7 +34,7 @@ fn failed(message: String) -> State {
 }
 
 fn main() {
-    rune::run(AppSpec {
+    App::new(AppSpec {
         min_size: Some((820.0, 560.0)),
         scenes: &[
             ("skills", |s: &mut State| s.view = state::View::Skills),
@@ -58,5 +58,7 @@ fn main() {
         setup: Some(state::setup),
         poll: Some(state::poll),
         ..AppSpec::new("PatchBay", (960.0, 680.0), init, ui::view)
-    });
+    })
+    .titlebar(Titlebar::new(ui::TOP_BAR_HEIGHT))
+    .run();
 }

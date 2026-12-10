@@ -834,3 +834,63 @@ fn review_apply_and_rollback_end_to_end_with_worker() {
     settle(&mut rt);
     assert_eq!(rt.state.snapshot.review.ops.len(), expected_ops);
 }
+
+fn target_of(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+        .unwrap_or_else(|| panic!("missing element {key}"))
+        .target
+}
+
+#[test]
+fn topbar_clears_window_chrome_insets() {
+    let mut rt = fixture_runtime();
+
+    // Windowed macOS: traffic lights occupy the leading edge of the top bar.
+    let mut mac_insets = rune::ChromeInsets::default();
+    mac_insets.leading = 76.0;
+    mac_insets.height = ui::TOP_BAR_HEIGHT;
+    rt.set_chrome_insets(mac_insets);
+    rt.frame(1.0);
+
+    let brand = target_of(&rt, "topbar-brand");
+    assert!(
+        brand[0] >= 76.0 + 12.0,
+        "expected topbar-brand x ({}) to clear macOS traffic lights (76 + 12)",
+        brand[0]
+    );
+
+    // Full screen: leading inset drops to 0 and top inset pushes below the revealed menu bar.
+    let mut fs_insets = rune::ChromeInsets::default();
+    fs_insets.top = 24.0;
+    rt.set_chrome_insets(fs_insets);
+    rt.frame(2.0);
+
+    let topbar_fs = target_of(&rt, "topbar");
+    let brand_fs = target_of(&rt, "topbar-brand");
+    assert!(
+        (topbar_fs[1] - 24.0).abs() < 1.0,
+        "expected topbar y ({}) to respect full_screen_top_inset (24)",
+        topbar_fs[1]
+    );
+    assert!(
+        brand_fs[0] < 20.0,
+        "expected topbar-brand x ({}) to return to standard padding when inset is 0",
+        brand_fs[0]
+    );
+
+    // Trailing caption buttons (e.g. Windows): worker status pill clears the trailing inset.
+    let mut win_insets = rune::ChromeInsets::default();
+    win_insets.trailing = 138.0;
+    win_insets.height = ui::TOP_BAR_HEIGHT;
+    rt.set_chrome_insets(win_insets);
+    rt.frame(3.0);
+
+    let status = target_of(&rt, "worker-status");
+    let status_right = status[0] + status[2];
+    assert!(
+        status_right <= VIEWPORT.0 - 138.0 - 12.0 + 1.0,
+        "expected worker-status right edge ({status_right}) to clear trailing inset"
+    );
+}

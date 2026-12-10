@@ -6,7 +6,7 @@ mod skills;
 pub mod widgets;
 
 use patchbay_core::{AgentId, SyncStrategy};
-use rune::{Cx, El, col, el, row, text};
+use rune::{ChromeInsets, Cx, El, col, el, row, text};
 
 use crate::state::{State, View};
 use crate::worker::{Activity, Notice};
@@ -14,8 +14,11 @@ use widgets::{
     BODY, ButtonKind, LABEL, MONO_SMALL, Palette, SECTION, SMALL, TITLE, Tone, badge, button, pill,
 };
 
+pub const TOP_BAR_HEIGHT: f32 = 36.0;
+
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let p = Palette::new(cx.system_dark());
+    let insets = cx.chrome_insets();
 
     let main = match s.view {
         View::Skills => skills::view(s, &p),
@@ -27,8 +30,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .key("app")
         .w_full()
         .h_full()
+        .pt(insets.top)
         .fill(p.bg)
-        .child(top_bar(s, &p))
+        .child(top_bar(s, &p, insets))
         .child(
             row()
                 .key("body")
@@ -50,19 +54,24 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(status_bar(s, &p))
 }
 
-fn top_bar(s: &State, p: &Palette) -> El {
+fn top_bar(s: &State, p: &Palette, insets: ChromeInsets) -> El {
     let busy = s.activity != Activity::Idle;
+    let leading = insets.leading + 12.0;
+    let trailing = insets.trailing + 12.0;
     row()
         .key("topbar")
         .w_full()
-        .h(36.0)
-        .px(12.0)
+        .h(TOP_BAR_HEIGHT)
+        .pl(leading)
+        .pr(trailing)
         .center_y()
         .justify_between()
+        .window_drag()
         .fill(p.card)
         .border(1.0, p.border)
         .child(
             row()
+                .key("topbar-brand")
                 .center_y()
                 .gap(10.0)
                 .child(text("PatchBay").font(LABEL).color(p.fg))
