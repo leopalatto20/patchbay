@@ -69,7 +69,7 @@ fn inspect_skill_entry(
     };
 
     // Ignore plain non-symlink files inside skills/ (like README.md or lockfiles).
-    if !inspected.is_dir && !inspected.link_kind.is_symlink() {
+    if !inspected.is_dir() && !inspected.link_kind.is_symlink() {
         return None;
     }
 
@@ -102,7 +102,7 @@ fn inspect_skill_entry(
         });
     }
 
-    if !inspected.is_dir {
+    if !inspected.is_dir() {
         // Symlink that points to a regular file rather than a skill directory.
         return None;
     }
@@ -251,7 +251,7 @@ pub(crate) fn inspect_prompt_file(
         });
     }
 
-    if !inspected.is_file {
+    if !inspected.is_file() {
         return None;
     }
 

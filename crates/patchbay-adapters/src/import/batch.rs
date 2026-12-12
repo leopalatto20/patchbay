@@ -233,9 +233,7 @@ fn import_prompt_group(
     let enable_for: Vec<AgentId> = group
         .entries
         .iter()
-        .filter(|e| {
-            e.is_importable() && (options.include_external_symlinks || !e.is_external_symlink())
-        })
+        .filter(|e| e.importability().allows_import(options.include_external_symlinks))
         .map(|e| e.agent)
         .collect::<BTreeSet<_>>()
         .into_iter()

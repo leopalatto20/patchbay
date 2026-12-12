@@ -21,12 +21,15 @@ pub use adapters::{
 // Discovery
 pub use discovery::{
     AgentDiscovery, DiscoveredPrompt, DiscoveredSkill, DiscoveryDiagnostic,
-    DiscoveryDiagnosticKind, DiscoveryReport, DiscoverySource, GroupRelation, PromptGroup,
-    SkillGroup, SkillPresence, discover_all, discover_all_for_store, discover_all_with_managed,
+    DiscoveryDiagnosticKind, DiscoveryReport, DiscoverySource, GroupRelation, Importability,
+    PromptGroup, SkillGroup, SkillPresence, discover_all, discover_all_for_store,
+    discover_all_with_managed,
 };
 
 // Filesystem inspection
-pub use fs_inspect::{EntryLinkKind, InspectedPath, ManagedTargetSet, Ownership, inspect_path};
+pub use fs_inspect::{
+    EntryLinkKind, InspectedPath, ManagedTargetSet, Ownership, ResolvedTargetKind, inspect_path,
+};
 
 // Import
 pub use import::{

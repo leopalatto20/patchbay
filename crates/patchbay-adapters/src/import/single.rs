@@ -174,8 +174,7 @@ pub fn import_prompt(
 /// Returns true if an unmanaged discovered skill entry is eligible for import under the given policy.
 pub fn is_skill_entry_eligible(entry: &DiscoveredSkill, include_external_symlinks: bool) -> bool {
     entry.ownership == Ownership::Unmanaged
-        && entry.is_importable()
-        && (include_external_symlinks || !entry.is_external_symlink())
+        && entry.importability().allows_import(include_external_symlinks)
 }
 
 /// Picks the preferred unmanaged skill entry to import from a group (preferring `~/.agents/skills/`).
@@ -212,8 +211,7 @@ pub fn enable_agents_for_skill_entry(
         .iter()
         .filter(|e| {
             e.presence == SkillPresence::Explicit
-                && e.is_importable()
-                && (include_external_symlinks || !e.is_external_symlink())
+                && e.importability().allows_import(include_external_symlinks)
                 && (!match_content_hash || e.content_hash == entry.content_hash)
         })
         .filter_map(|e| match e.source {
@@ -231,8 +229,7 @@ pub(super) fn pick_preferred_prompt_entry(
 ) -> Option<&DiscoveredPrompt> {
     entries.iter().find(|e| {
         e.ownership == Ownership::Unmanaged
-            && e.is_importable()
-            && (include_external_symlinks || !e.is_external_symlink())
+            && e.importability().allows_import(include_external_symlinks)
     })
 }
 

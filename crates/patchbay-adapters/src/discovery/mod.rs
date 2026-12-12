@@ -12,8 +12,8 @@ use crate::fs_inspect::ManagedTargetSet;
 pub(crate) use scan::{inspect_prompt_file, scan_prompts_dir, scan_skills_dir};
 pub use types::{
     AgentDiscovery, DiscoveredPrompt, DiscoveredSkill, DiscoveryDiagnostic,
-    DiscoveryDiagnosticKind, DiscoveryReport, DiscoverySource, GroupRelation, PromptGroup,
-    SkillGroup, SkillPresence,
+    DiscoveryDiagnosticKind, DiscoveryReport, DiscoverySource, GroupRelation, Importability,
+    PromptGroup, SkillGroup, SkillPresence,
 };
 
 /// Runs full cross-agent discovery across all built-in adapters and `~/.agents/skills/`.

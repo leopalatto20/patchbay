@@ -105,6 +105,15 @@ impl ManagedTargetSet {
     }
 }
 
+/// Filesystem entry kind at the end of a resolved path (or `Unresolved` for broken/cyclic symlinks).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResolvedTargetKind {
+    Dir,
+    File,
+    Other,
+    Unresolved,
+}
+
 /// Result of inspecting a single filesystem path without mutating anything.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InspectedPath {
@@ -112,10 +121,17 @@ pub struct InspectedPath {
     pub ownership: Ownership,
     /// Canonical path on disk if the entry (or symlink target) exists.
     pub canonical_path: Option<PathBuf>,
-    /// Whether the final resolved target is a directory (false if broken/cyclic/file).
-    pub is_dir: bool,
-    /// Whether the final resolved target is a regular file (false if broken/cyclic/dir).
-    pub is_file: bool,
+    pub target_kind: ResolvedTargetKind,
+}
+
+impl InspectedPath {
+    pub fn is_dir(&self) -> bool {
+        self.target_kind == ResolvedTargetKind::Dir
+    }
+
+    pub fn is_file(&self) -> bool {
+        self.target_kind == ResolvedTargetKind::File
+    }
 }
 
 /// Inspects `path` using `symlink_metadata`, bounded symlink chain resolution, and
@@ -141,12 +157,19 @@ pub fn inspect_path(
             Ownership::Unmanaged
         };
 
+        let target_kind = if lmeta.is_dir() {
+            ResolvedTargetKind::Dir
+        } else if lmeta.is_file() {
+            ResolvedTargetKind::File
+        } else {
+            ResolvedTargetKind::Other
+        };
+
         return Ok(InspectedPath {
             link_kind: EntryLinkKind::Direct,
             ownership,
             canonical_path: canonical,
-            is_dir: lmeta.is_dir(),
-            is_file: lmeta.is_file(),
+            target_kind,
         });
     }
 
@@ -154,8 +177,7 @@ pub fn inspect_path(
     match resolve_symlink_chain(path) {
         SymlinkResolution::Resolved {
             canonical_target,
-            is_dir,
-            is_file,
+            target_kind,
         } => {
             let link_kind = if canonical_target.starts_with(&patchbay_root) {
                 EntryLinkKind::SymlinkToPatchbay {
@@ -186,8 +208,7 @@ pub fn inspect_path(
                 link_kind,
                 ownership,
                 canonical_path: Some(canonical_target),
-                is_dir,
-                is_file,
+                target_kind,
             })
         }
         SymlinkResolution::Broken => {
@@ -202,8 +223,7 @@ pub fn inspect_path(
                 },
                 ownership,
                 canonical_path: None,
-                is_dir: false,
-                is_file: false,
+                target_kind: ResolvedTargetKind::Unresolved,
             })
         }
         SymlinkResolution::Cycle => {
@@ -218,8 +238,7 @@ pub fn inspect_path(
                 },
                 ownership,
                 canonical_path: None,
-                is_dir: false,
-                is_file: false,
+                target_kind: ResolvedTargetKind::Unresolved,
             })
         }
     }
@@ -228,8 +247,7 @@ pub fn inspect_path(
 enum SymlinkResolution {
     Resolved {
         canonical_target: PathBuf,
-        is_dir: bool,
-        is_file: bool,
+        target_kind: ResolvedTargetKind,
     },
     Broken,
     Cycle,
@@ -251,10 +269,16 @@ fn resolve_symlink_chain(start: &Path) -> SymlinkResolution {
 
         if !meta.file_type().is_symlink() {
             let canonical_target = fs::canonicalize(&current).unwrap_or(current);
+            let target_kind = if meta.is_dir() {
+                ResolvedTargetKind::Dir
+            } else if meta.is_file() {
+                ResolvedTargetKind::File
+            } else {
+                ResolvedTargetKind::Other
+            };
             return SymlinkResolution::Resolved {
                 canonical_target,
-                is_dir: meta.is_dir(),
-                is_file: meta.is_file(),
+                target_kind,
             };
         }
 
