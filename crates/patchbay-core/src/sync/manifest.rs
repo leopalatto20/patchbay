@@ -3,7 +3,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::error::{Result, StoreError};
 use crate::model::{AgentId, ResourceKind, Scope};
@@ -21,23 +22,137 @@ pub enum ManagedEntryKind {
     DirCopy,
 }
 
+/// Tagged on-disk payload state tracked for a managed target in `manifest.toml`.
+///
+/// Makes invalid combinations (such as a `Symlink` with a `content_hash` or a `File`
+/// missing its `content_hash`) unrepresentable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ManagedEntryState {
+    File { content_hash: String },
+    Symlink { symlink_target: PathBuf },
+    DirCopy { content_hash: String },
+}
+
+impl ManagedEntryState {
+    pub fn kind(&self) -> ManagedEntryKind {
+        match self {
+            ManagedEntryState::File { .. } => ManagedEntryKind::File,
+            ManagedEntryState::Symlink { .. } => ManagedEntryKind::Symlink,
+            ManagedEntryState::DirCopy { .. } => ManagedEntryKind::DirCopy,
+        }
+    }
+}
+
 /// A single target path tracked in PatchBay's per-scope sync manifest.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ManagedEntry {
     pub agent: AgentId,
     pub resource_kind: ResourceKind,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slug: Option<Slug>,
     pub target_path: PathBuf,
-    pub entry_kind: ManagedEntryKind,
-    /// BLAKE3 hex hash for `File` or `DirCopy` targets.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub content_hash: Option<String>,
-    /// Link target path for `Symlink` targets.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub symlink_target: Option<PathBuf>,
+    pub state: ManagedEntryState,
     pub last_synced_unix_secs: u64,
+}
+
+impl ManagedEntry {
+    pub fn entry_kind(&self) -> ManagedEntryKind {
+        self.state.kind()
+    }
+}
+
+/// Wire representation preserving the flat `manifest.toml` / `snapshot.toml` schema
+/// with `deny_unknown_fields` while validating variant invariants on deserialization.
+// patchbay-lint: allow(parallel-optional-state) -- serde wire DTO for backward-compatible TOML schema
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ManagedEntryWire {
+    agent: AgentId,
+    resource_kind: ResourceKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    slug: Option<Slug>,
+    target_path: PathBuf,
+    entry_kind: ManagedEntryKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    content_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    symlink_target: Option<PathBuf>,
+    last_synced_unix_secs: u64,
+}
+
+impl Serialize for ManagedEntry {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        let (entry_kind, content_hash, symlink_target) = match &self.state {
+            ManagedEntryState::File { content_hash } => {
+                (ManagedEntryKind::File, Some(content_hash.clone()), None)
+            }
+            ManagedEntryState::Symlink { symlink_target } => {
+                (ManagedEntryKind::Symlink, None, Some(symlink_target.clone()))
+            }
+            ManagedEntryState::DirCopy { content_hash } => {
+                (ManagedEntryKind::DirCopy, Some(content_hash.clone()), None)
+            }
+        };
+        ManagedEntryWire {
+            agent: self.agent,
+            resource_kind: self.resource_kind,
+            slug: self.slug.clone(),
+            target_path: self.target_path.clone(),
+            entry_kind,
+            content_hash,
+            symlink_target,
+            last_synced_unix_secs: self.last_synced_unix_secs,
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ManagedEntry {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        let wire = ManagedEntryWire::deserialize(deserializer)?;
+        let state = match wire.entry_kind {
+            ManagedEntryKind::File => {
+                if wire.symlink_target.is_some() {
+                    return Err(D::Error::custom(
+                        "file manifest entry must not specify `symlink_target`",
+                    ));
+                }
+                let content_hash = wire
+                    .content_hash
+                    .ok_or_else(|| D::Error::missing_field("content_hash"))?;
+                ManagedEntryState::File { content_hash }
+            }
+            ManagedEntryKind::Symlink => {
+                if wire.content_hash.is_some() {
+                    return Err(D::Error::custom(
+                        "symlink manifest entry must not specify `content_hash`",
+                    ));
+                }
+                let symlink_target = wire
+                    .symlink_target
+                    .ok_or_else(|| D::Error::missing_field("symlink_target"))?;
+                ManagedEntryState::Symlink { symlink_target }
+            }
+            ManagedEntryKind::DirCopy => {
+                if wire.symlink_target.is_some() {
+                    return Err(D::Error::custom(
+                        "dir-copy manifest entry must not specify `symlink_target`",
+                    ));
+                }
+                let content_hash = wire
+                    .content_hash
+                    .ok_or_else(|| D::Error::missing_field("content_hash"))?;
+                ManagedEntryState::DirCopy { content_hash }
+            }
+        };
+        Ok(Self {
+            agent: wire.agent,
+            resource_kind: wire.resource_kind,
+            slug: wire.slug,
+            target_path: wire.target_path,
+            state,
+            last_synced_unix_secs: wire.last_synced_unix_secs,
+        })
+    }
 }
 
 /// Per-scope sync manifest persisted at `<scope_root>/manifest.toml`.

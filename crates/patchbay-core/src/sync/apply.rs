@@ -2,17 +2,17 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::error::{Result, StoreError};
-use crate::paths::StoreLayout;
-use crate::store::atomic::acquire_exclusive_lock;
+use crate::paths::{ScopeLayout, StoreLayout};
+use crate::store::atomic::{LockGuard, acquire_exclusive_lock};
 use crate::sync::backup::{
-    DEFAULT_MAX_SYNC_BACKUPS, capture_sync_snapshot, prune_old_sync_snapshots,
+    DEFAULT_MAX_SYNC_BACKUPS, SyncSnapshotDoc, capture_sync_snapshot, prune_old_sync_snapshots,
 };
 use crate::sync::fs_ops::{
     atomic_replace_dir_in_parent, atomic_write_file_in_parent, atomic_write_symlink_in_parent,
     remove_any_entry, remove_dir_in_parent, remove_file_or_symlink,
 };
 use crate::sync::manifest::{
-    ManagedEntry, ManagedEntryKind, SyncManifest, read_manifest_unchecked, write_manifest_locked,
+    ManagedEntry, ManagedEntryState, SyncManifest, read_manifest_unchecked, write_manifest_locked,
 };
 use crate::sync::observe::observe_target;
 use crate::sync::rollback::restore_records_in_reverse;
@@ -30,137 +30,219 @@ pub fn apply_sync_plan(layout: &StoreLayout, plan: &SyncPlan) -> Result<ApplyRep
     apply_sync_plan_with_retention(layout, plan, DEFAULT_MAX_SYNC_BACKUPS)
 }
 
+/// Typestate phases enforcing the transactional apply pipeline:
+/// `LockedApply -> VerifiedApply -> BackedUpApply -> AppliedOps -> ApplyReport`.
+struct LockedApply<'a> {
+    layout: &'a StoreLayout,
+    scope_layout: ScopeLayout,
+    plan: &'a SyncPlan,
+    _lock: LockGuard,
+    manifest: SyncManifest,
+}
+
+struct VerifiedApply<'a> {
+    locked: LockedApply<'a>,
+}
+
+struct BackedUpApply<'a> {
+    locked: LockedApply<'a>,
+    snap_dir: PathBuf,
+    snap_doc: SyncSnapshotDoc,
+}
+
+struct AppliedOps<'a> {
+    backed_up: BackedUpApply<'a>,
+    created: usize,
+    updated: usize,
+    removed: usize,
+}
+
+impl<'a> LockedApply<'a> {
+    fn lock(layout: &'a StoreLayout, plan: &'a SyncPlan) -> Result<Self> {
+        if plan.has_conflicts() {
+            return Err(StoreError::SyncConflicts {
+                count: plan.conflicts.len(),
+            });
+        }
+        let scope_layout = layout.scope_layout(&plan.scope)?;
+        let _lock = acquire_exclusive_lock(&layout.lock_file())?;
+        let manifest = read_manifest_unchecked(&scope_layout)?;
+        Ok(Self {
+            layout,
+            scope_layout,
+            plan,
+            _lock,
+            manifest,
+        })
+    }
+
+    fn verify_preconditions(self) -> Result<VerifiedApply<'a>> {
+        for op in &self.plan.ops {
+            validate_target_path(&op.target_path)?;
+            let (current, _) = observe_target(&op.target_path)?;
+            if current != op.expected_before {
+                return Err(StoreError::SyncPreconditionFailed {
+                    path: op.target_path.clone(),
+                    reason: format!(
+                        "expected {:?} before apply, found {:?}",
+                        op.expected_before, current
+                    ),
+                });
+            }
+        }
+        Ok(VerifiedApply { locked: self })
+    }
+}
+
+impl<'a> VerifiedApply<'a> {
+    fn capture_backup(self) -> Result<BackedUpApply<'a>> {
+        let backup_targets: Vec<(PathBuf, Option<ObservedTargetState>)> = self
+            .locked
+            .plan
+            .ops
+            .iter()
+            .map(|op| (op.target_path.clone(), Some(expected_after_state(&op.kind))))
+            .collect();
+
+        let (snap_dir, snap_doc) = capture_sync_snapshot(
+            self.locked.layout,
+            &self.locked.scope_layout,
+            "sync",
+            self.locked.plan.agents.clone(),
+            &self.locked.manifest,
+            &backup_targets,
+        )?;
+
+        Ok(BackedUpApply {
+            locked: self.locked,
+            snap_dir,
+            snap_doc,
+        })
+    }
+}
+
+impl<'a> BackedUpApply<'a> {
+    fn execute_ops(mut self) -> Result<AppliedOps<'a>> {
+        let now_secs = unix_now_secs();
+        let mut created = 0usize;
+        let mut updated = 0usize;
+        let mut removed = 0usize;
+
+        for (idx, op) in self.locked.plan.ops.iter().enumerate() {
+            if let Err(err) = execute_single_op(op) {
+                let rollback_res =
+                    restore_records_in_reverse(&self.snap_dir, &self.snap_doc.targets[..=idx]);
+                let rollback_status = match rollback_res {
+                    Ok(_) => format!(
+                        "restored {} target(s) from {}",
+                        idx + 1,
+                        self.snap_doc.snapshot_id
+                    ),
+                    Err(rb_err) => format!("partial rollback error: {rb_err}"),
+                };
+                return Err(StoreError::SyncApplyFailed {
+                    operation: op_label(&op.kind),
+                    path: op.target_path.clone(),
+                    message: err.to_string(),
+                    rollback_status,
+                });
+            }
+
+            match &op.kind {
+                SyncOpKind::CreateFile { .. }
+                | SyncOpKind::CreateSymlink { .. }
+                | SyncOpKind::CreateDirCopy { .. } => created += 1,
+                SyncOpKind::UpdateFile { .. }
+                | SyncOpKind::UpdateSymlink { .. }
+                | SyncOpKind::UpdateDirCopy { .. }
+                | SyncOpKind::ReplaceEntry { .. } => updated += 1,
+                SyncOpKind::RemoveFile { .. }
+                | SyncOpKind::RemoveSymlink { .. }
+                | SyncOpKind::RemoveDirCopy { .. } => removed += 1,
+            }
+
+            update_manifest_for_op(&mut self.locked.manifest, op, now_secs);
+        }
+
+        Ok(AppliedOps {
+            backed_up: self,
+            created,
+            updated,
+            removed,
+        })
+    }
+}
+
+impl<'a> AppliedOps<'a> {
+    fn commit_manifest_and_prune(self, max_sync_backups: usize) -> Result<ApplyReport> {
+        let BackedUpApply {
+            locked,
+            snap_dir,
+            snap_doc,
+        } = self.backed_up;
+
+        if let Err(err) =
+            write_manifest_locked(locked.layout, &locked.scope_layout, &locked.manifest)
+        {
+            let rollback_res = restore_records_in_reverse(&snap_dir, &snap_doc.targets);
+            let rollback_status = match rollback_res {
+                Ok(_) => format!(
+                    "restored {} target(s) from {}",
+                    snap_doc.targets.len(),
+                    snap_doc.snapshot_id
+                ),
+                Err(rb_err) => format!("partial rollback error: {rb_err}"),
+            };
+            return Err(StoreError::SyncApplyFailed {
+                operation: "write_manifest",
+                path: locked.scope_layout.manifest_file(),
+                message: err.to_string(),
+                rollback_status,
+            });
+        }
+
+        prune_old_sync_snapshots(
+            &locked.scope_layout.sync_backups_dir(),
+            max_sync_backups,
+            &[snap_doc.snapshot_id.as_str()],
+        )?;
+
+        Ok(ApplyReport {
+            scope: locked.plan.scope.clone(),
+            backup_snapshot_id: Some(snap_doc.snapshot_id),
+            applied_ops: locked.plan.ops.len(),
+            created: self.created,
+            updated: self.updated,
+            removed: self.removed,
+            manifest_entries: locked.manifest.len(),
+        })
+    }
+}
+
 /// Same as [`apply_sync_plan`], with a configurable backup snapshot retention count.
 pub fn apply_sync_plan_with_retention(
     layout: &StoreLayout,
     plan: &SyncPlan,
     max_sync_backups: usize,
 ) -> Result<ApplyReport> {
-    if plan.has_conflicts() {
-        return Err(StoreError::SyncConflicts {
-            count: plan.conflicts.len(),
-        });
-    }
-
-    let scope_layout = layout.scope_layout(&plan.scope)?;
-    let _lock = acquire_exclusive_lock(&layout.lock_file())?;
-    let mut manifest = read_manifest_unchecked(&scope_layout)?;
-
-    if plan.ops.is_empty() {
+    let locked = LockedApply::lock(layout, plan)?;
+    if locked.plan.ops.is_empty() {
         return Ok(ApplyReport {
-            scope: plan.scope.clone(),
+            scope: locked.plan.scope.clone(),
             backup_snapshot_id: None,
             applied_ops: 0,
             created: 0,
             updated: 0,
             removed: 0,
-            manifest_entries: manifest.len(),
+            manifest_entries: locked.manifest.len(),
         });
     }
 
-    // 1. Validate target paths and verify TOCTOU pre-images before mutating anything on disk.
-    for op in &plan.ops {
-        validate_target_path(&op.target_path)?;
-        let (current, _) = observe_target(&op.target_path)?;
-        if current != op.expected_before {
-            return Err(StoreError::SyncPreconditionFailed {
-                path: op.target_path.clone(),
-                reason: format!(
-                    "expected {:?} before apply, found {:?}",
-                    op.expected_before, current
-                ),
-            });
-        }
-    }
-
-    // 2. Capture complete pre-sync backup snapshot (including `Missing` for new targets).
-    let backup_targets: Vec<(PathBuf, Option<ObservedTargetState>)> = plan
-        .ops
-        .iter()
-        .map(|op| (op.target_path.clone(), Some(expected_after_state(&op.kind))))
-        .collect();
-
-    let (snap_dir, snap_doc) = capture_sync_snapshot(
-        layout,
-        &scope_layout,
-        "sync",
-        plan.agents.clone(),
-        &manifest,
-        &backup_targets,
-    )?;
-
-    // 3. Apply each operation; roll back automatically on first error.
-    let now_secs = unix_now_secs();
-    let mut created = 0usize;
-    let mut updated = 0usize;
-    let mut removed = 0usize;
-
-    for (idx, op) in plan.ops.iter().enumerate() {
-        if let Err(err) = execute_single_op(op) {
-            let rollback_res = restore_records_in_reverse(&snap_dir, &snap_doc.targets[..=idx]);
-            let rollback_status = match rollback_res {
-                Ok(_) => format!("restored {} target(s) from {}", idx + 1, snap_doc.snapshot_id),
-                Err(rb_err) => format!("partial rollback error: {rb_err}"),
-            };
-            return Err(StoreError::SyncApplyFailed {
-                operation: op_label(&op.kind),
-                path: op.target_path.clone(),
-                message: err.to_string(),
-                rollback_status,
-            });
-        }
-
-        match &op.kind {
-            SyncOpKind::CreateFile { .. }
-            | SyncOpKind::CreateSymlink { .. }
-            | SyncOpKind::CreateDirCopy { .. } => created += 1,
-            SyncOpKind::UpdateFile { .. }
-            | SyncOpKind::UpdateSymlink { .. }
-            | SyncOpKind::UpdateDirCopy { .. }
-            | SyncOpKind::ReplaceEntry { .. } => updated += 1,
-            SyncOpKind::RemoveFile { .. }
-            | SyncOpKind::RemoveSymlink { .. }
-            | SyncOpKind::RemoveDirCopy { .. } => removed += 1,
-        }
-
-        update_manifest_for_op(&mut manifest, op, now_secs);
-    }
-
-    // 4. Persist updated manifest atomically.
-    if let Err(err) = write_manifest_locked(layout, &scope_layout, &manifest) {
-        let rollback_res = restore_records_in_reverse(&snap_dir, &snap_doc.targets);
-        let rollback_status = match rollback_res {
-            Ok(_) => format!(
-                "restored {} target(s) from {}",
-                snap_doc.targets.len(),
-                snap_doc.snapshot_id
-            ),
-            Err(rb_err) => format!("partial rollback error: {rb_err}"),
-        };
-        return Err(StoreError::SyncApplyFailed {
-            operation: "write_manifest",
-            path: scope_layout.manifest_file(),
-            message: err.to_string(),
-            rollback_status,
-        });
-    }
-
-    // 5. Prune oldest snapshots only after apply + manifest write have succeeded.
-    prune_old_sync_snapshots(
-        &scope_layout.sync_backups_dir(),
-        max_sync_backups,
-        &[snap_doc.snapshot_id.as_str()],
-    )?;
-
-    Ok(ApplyReport {
-        scope: plan.scope.clone(),
-        backup_snapshot_id: Some(snap_doc.snapshot_id),
-        applied_ops: plan.ops.len(),
-        created,
-        updated,
-        removed,
-        manifest_entries: manifest.len(),
-    })
+    locked
+        .verify_preconditions()?
+        .capture_backup()?
+        .execute_ops()?
+        .commit_manifest_and_prune(max_sync_backups)
 }
 
 fn execute_single_op(op: &SyncOp) -> Result<()> {
@@ -249,9 +331,7 @@ fn update_manifest_for_op(manifest: &mut SyncManifest, op: &SyncOp, now_secs: u6
                 resource_kind: op.resource_kind,
                 slug: op.slug.clone(),
                 target_path: op.target_path.clone(),
-                entry_kind: ManagedEntryKind::File,
-                content_hash: Some(content_hash),
-                symlink_target: None,
+                state: ManagedEntryState::File { content_hash },
                 last_synced_unix_secs: now_secs,
             });
         }
@@ -261,9 +341,9 @@ fn update_manifest_for_op(manifest: &mut SyncManifest, op: &SyncOp, now_secs: u6
                 resource_kind: op.resource_kind,
                 slug: op.slug.clone(),
                 target_path: op.target_path.clone(),
-                entry_kind: ManagedEntryKind::Symlink,
-                content_hash: None,
-                symlink_target: Some(link_target),
+                state: ManagedEntryState::Symlink {
+                    symlink_target: link_target,
+                },
                 last_synced_unix_secs: now_secs,
             });
         }
@@ -273,9 +353,7 @@ fn update_manifest_for_op(manifest: &mut SyncManifest, op: &SyncOp, now_secs: u6
                 resource_kind: op.resource_kind,
                 slug: op.slug.clone(),
                 target_path: op.target_path.clone(),
-                entry_kind: ManagedEntryKind::DirCopy,
-                content_hash: Some(content_hash),
-                symlink_target: None,
+                state: ManagedEntryState::DirCopy { content_hash },
                 last_synced_unix_secs: now_secs,
             });
         }

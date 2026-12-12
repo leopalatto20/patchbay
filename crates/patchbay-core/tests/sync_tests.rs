@@ -227,7 +227,7 @@ fn unmanaged_file_collision_blocks_until_approved_and_rollback_restores_it() {
     let approved_plan = plan_sync(Scope::Global, &desired, &manifest, Vec::new(), &opts).unwrap();
     assert!(approved_plan.conflicts.is_empty());
     assert_eq!(approved_plan.ops.len(), 1);
-    assert!(approved_plan.ops[0].adopts_unmanaged);
+    assert!(approved_plan.ops[0].adopts_unmanaged());
 
     let report = store.apply_sync_plan(&approved_plan).unwrap();
     let snap_id = report.backup_snapshot_id.expect("backup snapshot created");
@@ -301,7 +301,7 @@ fn managed_drift_blocks_unless_allow_drift_is_enabled() {
     };
     let forced_plan = plan_sync(Scope::Global, &desired_v2, &manifest, Vec::new(), &opts).unwrap();
     assert!(forced_plan.conflicts.is_empty());
-    assert!(forced_plan.ops[0].drifted);
+    assert!(forced_plan.ops[0].is_drifted());
     store.apply_sync_plan(&forced_plan).unwrap();
     assert_eq!(fs::read_to_string(&target).unwrap(), "v2\n");
 }
@@ -360,7 +360,7 @@ fn strategy_switch_between_symlink_and_copy_works_cleanly() {
     let meta = fs::symlink_metadata(&target).unwrap();
     assert!(meta.is_dir() && !meta.file_type().is_symlink());
     assert_eq!(
-        store.load_manifest(&Scope::Global).unwrap().get(&target).unwrap().entry_kind,
+        store.load_manifest(&Scope::Global).unwrap().get(&target).unwrap().entry_kind(),
         ManagedEntryKind::DirCopy
     );
 
@@ -378,7 +378,7 @@ fn strategy_switch_between_symlink_and_copy_works_cleanly() {
     store.apply_sync_plan(&p3).unwrap();
     assert!(fs::symlink_metadata(&target).unwrap().file_type().is_symlink());
     assert_eq!(
-        store.load_manifest(&Scope::Global).unwrap().get(&target).unwrap().entry_kind,
+        store.load_manifest(&Scope::Global).unwrap().get(&target).unwrap().entry_kind(),
         ManagedEntryKind::Symlink
     );
 }
@@ -821,4 +821,41 @@ fn rollback_of_older_snapshot_preserves_manifest_entries_from_later_syncs() {
     let m_after = store.load_manifest(&Scope::Global).unwrap();
     assert!(m_after.get(&target_a).is_none());
     assert!(m_after.get(&target_b).is_some());
+}
+
+#[test]
+fn corrupt_manifest_with_mismatched_entry_kind_and_payload_is_rejected() {
+    let (_tmp, ctx, store) = make_ctx();
+    let manifest_path = ctx.patchbay_dir.join("manifest.toml");
+    fs::create_dir_all(&ctx.patchbay_dir).unwrap();
+
+    // Symlink entry with content_hash instead of symlink_target must fail deserialization.
+    let invalid_symlink = r#"
+schema_version = 1
+
+[[entries]]
+agent = "kiro"
+resource_kind = "skill"
+slug = "demo"
+target_path = "/tmp/demo"
+entry_kind = "symlink"
+content_hash = "deadbeef"
+last_synced_unix_secs = 1
+"#;
+    fs::write(&manifest_path, invalid_symlink).unwrap();
+    assert!(store.load_manifest(&Scope::Global).is_err());
+
+    // File entry missing content_hash must fail deserialization.
+    let invalid_file = r#"
+schema_version = 1
+
+[[entries]]
+agent = "opencode"
+resource_kind = "prompt"
+target_path = "/tmp/AGENTS.md"
+entry_kind = "file"
+last_synced_unix_secs = 1
+"#;
+    fs::write(&manifest_path, invalid_file).unwrap();
+    assert!(store.load_manifest(&Scope::Global).is_err());
 }

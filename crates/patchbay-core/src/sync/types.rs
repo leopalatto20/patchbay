@@ -103,6 +103,18 @@ pub enum SyncOpKind {
     },
 }
 
+/// Why a [`SyncOp`] is mutating its target path (replaces mutually exclusive drift/adoption flags).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SyncOpOrigin {
+    /// Standard managed create, update, strategy switch, or clean removal.
+    #[default]
+    Normal,
+    /// Adopts a previously unmanaged file, directory, or symlink after explicit approval.
+    AdoptUnmanaged,
+    /// Overwrites, recreates, or prunes a managed target that drifted externally on disk.
+    OverwriteDrift,
+}
+
 /// A single deterministic filesystem operation in a [`SyncPlan`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncOp {
@@ -111,10 +123,8 @@ pub struct SyncOp {
     pub slug: Option<Slug>,
     pub target_path: PathBuf,
     pub kind: SyncOpKind,
-    /// True if this target was previously managed by PatchBay and modified externally on disk.
-    pub drifted: bool,
-    /// True if this operation adopts a previously unmanaged path on disk.
-    pub adopts_unmanaged: bool,
+    /// Classification of whether this operation is normal, adopts an unmanaged target, or overrides drift.
+    pub origin: SyncOpOrigin,
     /// Observed state on disk when the plan was computed (verified again at apply time).
     pub expected_before: ObservedTargetState,
     /// Human-readable preview diff for this operation.
@@ -129,6 +139,14 @@ impl SyncOp {
                 | SyncOpKind::RemoveSymlink { .. }
                 | SyncOpKind::RemoveDirCopy { .. }
         )
+    }
+
+    pub fn is_drifted(&self) -> bool {
+        self.origin == SyncOpOrigin::OverwriteDrift
+    }
+
+    pub fn adopts_unmanaged(&self) -> bool {
+        self.origin == SyncOpOrigin::AdoptUnmanaged
     }
 }
 

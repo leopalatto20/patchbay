@@ -4,11 +4,11 @@ use std::path::{Path, PathBuf};
 
 use crate::error::{Result, StoreError};
 use crate::model::Scope;
-use crate::paths::StoreLayout;
-use crate::store::atomic::acquire_exclusive_lock;
+use crate::paths::{ScopeLayout, StoreLayout};
+use crate::store::atomic::{LockGuard, acquire_exclusive_lock};
 use crate::sync::backup::{
-    BackupEntryState, BackupTargetRecord, DEFAULT_MAX_SYNC_BACKUPS, capture_sync_snapshot,
-    load_snapshot_for_id, prune_old_sync_snapshots,
+    BackupEntryState, BackupTargetRecord, DEFAULT_MAX_SYNC_BACKUPS, SyncSnapshotDoc,
+    capture_sync_snapshot, load_snapshot_for_id, prune_old_sync_snapshots,
 };
 use crate::sync::fs_ops::{
     atomic_replace_dir_in_parent, atomic_write_file_in_parent, atomic_write_symlink_in_parent,
@@ -28,6 +28,227 @@ pub fn rollback_sync(
     rollback_sync_with_retention(layout, scope, snapshot_id, options, DEFAULT_MAX_SYNC_BACKUPS)
 }
 
+/// Typestate phases enforcing the transactional rollback pipeline:
+/// `LockedRollback -> VerifiedRollback -> SafetyBackedUpRollback -> RestoredRollback -> RollbackReport`.
+struct LockedRollback<'a> {
+    layout: &'a StoreLayout,
+    scope_layout: ScopeLayout,
+    _lock: LockGuard,
+    snap_dir: PathBuf,
+    snap_doc: SyncSnapshotDoc,
+}
+
+struct VerifiedRollback<'a> {
+    locked: LockedRollback<'a>,
+    drifted_targets: BTreeMap<PathBuf, String>,
+    current_manifest: crate::sync::manifest::SyncManifest,
+}
+
+enum SafetyBackup {
+    Skipped,
+    Captured {
+        snap_dir: PathBuf,
+        snap_doc: SyncSnapshotDoc,
+    },
+}
+
+struct SafetyBackedUpRollback<'a> {
+    verified: VerifiedRollback<'a>,
+    safety: SafetyBackup,
+}
+
+struct RestoredRollback<'a> {
+    backed_up: SafetyBackedUpRollback<'a>,
+    restored_targets: usize,
+    removed_targets: usize,
+}
+
+impl<'a> LockedRollback<'a> {
+    fn lock(layout: &'a StoreLayout, scope: &Scope, snapshot_id: &str) -> Result<Self> {
+        let scope_layout = layout.scope_layout(scope)?;
+        // Avoid creating the store directory or lock file if the store has never been initialized.
+        if !layout.root().exists() {
+            return Err(StoreError::SyncBackupNotFound {
+                snapshot_id: snapshot_id.to_owned(),
+            });
+        }
+        let _lock = acquire_exclusive_lock(&layout.lock_file())?;
+        let (snap_dir, snap_doc) = load_snapshot_for_id(&scope_layout, snapshot_id)?;
+        Ok(Self {
+            layout,
+            scope_layout,
+            _lock,
+            snap_dir,
+            snap_doc,
+        })
+    }
+
+    fn verify_drift(self, snapshot_id: &str, force: bool) -> Result<VerifiedRollback<'a>> {
+        let mut drifted_targets = BTreeMap::new();
+        for rec in &self.snap_doc.targets {
+            if let Some(expected) = &rec.expected_after {
+                let (current, _) = observe_target(&rec.target_path)?;
+                if &current != expected {
+                    drifted_targets.insert(
+                        rec.target_path.clone(),
+                        format!("expected {expected:?} after sync, found {current:?}"),
+                    );
+                }
+            }
+        }
+
+        if !drifted_targets.is_empty() && !force {
+            return Err(StoreError::RollbackDrift {
+                snapshot_id: snapshot_id.to_owned(),
+                count: drifted_targets.len(),
+            });
+        }
+
+        let current_manifest = read_manifest_unchecked(&self.scope_layout)?;
+        Ok(VerifiedRollback {
+            locked: self,
+            drifted_targets,
+            current_manifest,
+        })
+    }
+}
+
+impl<'a> VerifiedRollback<'a> {
+    fn capture_safety_snapshot(self, create_safety: bool) -> Result<SafetyBackedUpRollback<'a>> {
+        let safety = if create_safety {
+            let safety_targets: Vec<(PathBuf, Option<ObservedTargetState>)> = self
+                .locked
+                .snap_doc
+                .targets
+                .iter()
+                .map(|rec| {
+                    (
+                        rec.target_path.clone(),
+                        Some(observed_state_for_backup(&rec.before)),
+                    )
+                })
+                .collect();
+            let (snap_dir, snap_doc) = capture_sync_snapshot(
+                self.locked.layout,
+                &self.locked.scope_layout,
+                "pre-rollback",
+                self.locked.snap_doc.agents.clone(),
+                &self.current_manifest,
+                &safety_targets,
+            )?;
+            SafetyBackup::Captured { snap_dir, snap_doc }
+        } else {
+            SafetyBackup::Skipped
+        };
+
+        Ok(SafetyBackedUpRollback {
+            verified: self,
+            safety,
+        })
+    }
+}
+
+impl<'a> SafetyBackedUpRollback<'a> {
+    fn restore_targets(self) -> Result<RestoredRollback<'a>> {
+        let (restored_targets, removed_targets) = restore_records_in_reverse(
+            &self.verified.locked.snap_dir,
+            &self.verified.locked.snap_doc.targets,
+        )?;
+        Ok(RestoredRollback {
+            backed_up: self,
+            restored_targets,
+            removed_targets,
+        })
+    }
+}
+
+impl<'a> RestoredRollback<'a> {
+    fn commit_manifest_and_prune(self, max_sync_backups: usize) -> Result<RollbackReport> {
+        let SafetyBackedUpRollback { verified, safety } = self.backed_up;
+        let VerifiedRollback {
+            locked,
+            drifted_targets,
+            current_manifest,
+        } = verified;
+
+        // Merge `manifest_before` scoped to `snap_doc.targets` into `current_manifest`
+        // so targets managed by later syncs are never dropped.
+        let mut restored_manifest = current_manifest;
+        let target_paths: BTreeSet<&PathBuf> = locked
+            .snap_doc
+            .targets
+            .iter()
+            .map(|rec| &rec.target_path)
+            .collect();
+        let before_by_path: BTreeMap<PathBuf, ManagedEntry> = locked
+            .snap_doc
+            .manifest_before
+            .into_iter()
+            .map(|entry| (entry.target_path.clone(), entry))
+            .collect();
+
+        for path in target_paths {
+            match before_by_path.get(path) {
+                Some(prev_entry) => restored_manifest.insert(prev_entry.clone()),
+                None => {
+                    restored_manifest.remove(path);
+                }
+            }
+        }
+        let manifest_entries_restored = restored_manifest.len();
+
+        if let Err(err) =
+            write_manifest_locked(locked.layout, &locked.scope_layout, &restored_manifest)
+        {
+            let rollback_status = match &safety {
+                SafetyBackup::Captured { snap_dir, snap_doc } => {
+                    match restore_records_in_reverse(snap_dir, &snap_doc.targets) {
+                        Ok(_) => format!(
+                            "reverted {} target(s) from safety snapshot {}",
+                            snap_doc.targets.len(),
+                            snap_doc.snapshot_id
+                        ),
+                        Err(rb_err) => format!("partial safety-rollback error: {rb_err}"),
+                    }
+                }
+                SafetyBackup::Skipped => "no safety snapshot was requested".to_owned(),
+            };
+            return Err(StoreError::SyncApplyFailed {
+                operation: "write_manifest",
+                path: locked.scope_layout.manifest_file(),
+                message: err.to_string(),
+                rollback_status,
+            });
+        }
+
+        let safety_snapshot_id = match safety {
+            SafetyBackup::Captured { snap_doc, .. } => Some(snap_doc.snapshot_id),
+            SafetyBackup::Skipped => None,
+        };
+
+        // Prune oldest snapshots only after rollback + manifest restore have succeeded,
+        // protecting both the restored snapshot and the newly created safety snapshot.
+        let mut protected: Vec<&str> = vec![locked.snap_doc.snapshot_id.as_str()];
+        if let Some(safety_id) = safety_snapshot_id.as_deref() {
+            protected.push(safety_id);
+        }
+        prune_old_sync_snapshots(
+            &locked.scope_layout.sync_backups_dir(),
+            max_sync_backups,
+            &protected,
+        )?;
+
+        Ok(RollbackReport {
+            restored_snapshot_id: locked.snap_doc.snapshot_id,
+            safety_snapshot_id,
+            restored_targets: self.restored_targets,
+            removed_targets: self.removed_targets,
+            manifest_entries_restored,
+            drifted_targets,
+        })
+    }
+}
+
 /// Same as [`rollback_sync`], with a configurable backup snapshot retention count.
 pub fn rollback_sync_with_retention(
     layout: &StoreLayout,
@@ -36,107 +257,11 @@ pub fn rollback_sync_with_retention(
     options: &RollbackOptions,
     max_sync_backups: usize,
 ) -> Result<RollbackReport> {
-    let scope_layout = layout.scope_layout(scope)?;
-    // Avoid creating the store directory or lock file if the store has never been initialized.
-    if !layout.root().exists() {
-        return Err(StoreError::SyncBackupNotFound {
-            snapshot_id: snapshot_id.to_owned(),
-        });
-    }
-    let _lock = acquire_exclusive_lock(&layout.lock_file())?;
-    let (snap_dir, snap_doc) = load_snapshot_for_id(&scope_layout, snapshot_id)?;
-
-    // 1. Detect post-sync external drift on any target covered by this snapshot.
-    let mut drifted_targets = BTreeMap::new();
-    for rec in &snap_doc.targets {
-        if let Some(expected) = &rec.expected_after {
-            let (current, _) = observe_target(&rec.target_path)?;
-            if &current != expected {
-                drifted_targets.insert(
-                    rec.target_path.clone(),
-                    format!("expected {expected:?} after sync, found {current:?}"),
-                );
-            }
-        }
-    }
-
-    if !drifted_targets.is_empty() && !options.force {
-        return Err(StoreError::RollbackDrift {
-            snapshot_id: snapshot_id.to_owned(),
-            count: drifted_targets.len(),
-        });
-    }
-
-    let current_manifest = read_manifest_unchecked(&scope_layout)?;
-
-    // 2. Optionally capture a safety snapshot of current state before rolling back
-    //    (without pruning yet so `snap_dir` can never be deleted before restoration finishes).
-    let safety_snapshot_id = if options.create_safety_snapshot {
-        let safety_targets: Vec<(PathBuf, Option<ObservedTargetState>)> = snap_doc
-            .targets
-            .iter()
-            .map(|rec| {
-                (
-                    rec.target_path.clone(),
-                    Some(observed_state_for_backup(&rec.before)),
-                )
-            })
-            .collect();
-        let (_, safety_doc) = capture_sync_snapshot(
-            layout,
-            &scope_layout,
-            "pre-rollback",
-            snap_doc.agents.clone(),
-            &current_manifest,
-            &safety_targets,
-        )?;
-        Some(safety_doc.snapshot_id)
-    } else {
-        None
-    };
-
-    // 3. Restore all target paths in reverse order.
-    let (restored_targets, removed_targets) =
-        restore_records_in_reverse(&snap_dir, &snap_doc.targets)?;
-
-    // 4. Merge `manifest_before` scoped to `snap_doc.targets` into `current_manifest`
-    //    so targets managed by later syncs are never dropped.
-    let mut restored_manifest = current_manifest;
-    let target_paths: BTreeSet<&PathBuf> =
-        snap_doc.targets.iter().map(|rec| &rec.target_path).collect();
-    let before_by_path: BTreeMap<PathBuf, ManagedEntry> = snap_doc
-        .manifest_before
-        .into_iter()
-        .map(|entry| (entry.target_path.clone(), entry))
-        .collect();
-
-    for path in target_paths {
-        match before_by_path.get(path) {
-            Some(prev_entry) => restored_manifest.insert(prev_entry.clone()),
-            None => {
-                restored_manifest.remove(path);
-            }
-        }
-    }
-    let manifest_entries_restored = restored_manifest.len();
-    write_manifest_locked(layout, &scope_layout, &restored_manifest)?;
-
-    // 5. Prune oldest snapshots only after rollback + manifest restore have succeeded,
-    //    protecting both the restored snapshot and the newly created safety snapshot.
-    let mut protected: Vec<&str> = vec![snap_doc.snapshot_id.as_str()];
-    if let Some(safety_id) = safety_snapshot_id.as_deref() {
-        protected.push(safety_id);
-    }
-    prune_old_sync_snapshots(&scope_layout.sync_backups_dir(), max_sync_backups, &protected)?;
-
-    Ok(RollbackReport {
-        restored_snapshot_id: snap_doc.snapshot_id,
-        safety_snapshot_id,
-        restored_targets,
-        removed_targets,
-        manifest_entries_restored,
-        drifted_targets,
-    })
+    LockedRollback::lock(layout, scope, snapshot_id)?
+        .verify_drift(snapshot_id, options.force)?
+        .capture_safety_snapshot(options.create_safety_snapshot)?
+        .restore_targets()?
+        .commit_manifest_and_prune(max_sync_backups)
 }
 
 pub(crate) fn restore_records_in_reverse(

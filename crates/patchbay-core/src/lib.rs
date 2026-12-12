@@ -44,9 +44,10 @@ pub use store::backup::DEFAULT_MAX_BACKUPS_PER_RESOURCE;
 // Sync engine
 pub use sync::{
     ApplyReport, ConflictKind, DEFAULT_MAX_SYNC_BACKUPS, DesiredPayload, DesiredTarget, DiffHunk,
-    DiffLine, DiffLineKind, FileDiff, ManagedEntry, ManagedEntryKind, ObservedTargetState,
-    PlanOptions, RollbackOptions, RollbackReport, SyncBackupSummary, SyncConflict, SyncManifest,
-    SyncOp, SyncOpKind, SyncPlan, SyncWarning, SyncWarningKind, TargetDiff, apply_sync_plan,
-    apply_sync_plan_with_retention, compute_dir_diff, compute_file_diff, hash_dir_tree,
-    list_sync_backups, load_manifest, plan_sync, rollback_sync, rollback_sync_with_retention,
+    DiffLine, DiffLineKind, FileDiff, ManagedEntry, ManagedEntryKind, ManagedEntryState,
+    ObservedTargetState, PlanOptions, RollbackOptions, RollbackReport, SyncBackupSummary,
+    SyncConflict, SyncManifest, SyncOp, SyncOpKind, SyncOpOrigin, SyncPlan, SyncWarning,
+    SyncWarningKind, TargetDiff, apply_sync_plan, apply_sync_plan_with_retention, compute_dir_diff,
+    compute_file_diff, hash_dir_tree, list_sync_backups, load_manifest, plan_sync, rollback_sync,
+    rollback_sync_with_retention,
 };

@@ -5,11 +5,11 @@ use std::path::{Path, PathBuf};
 use crate::error::{Result, StoreError};
 use crate::model::{AgentId, Scope};
 use crate::sync::diff::{TargetDiff, compute_dir_diff, compute_file_diff};
-use crate::sync::manifest::{ManagedEntry, ManagedEntryKind, SyncManifest};
+use crate::sync::manifest::{ManagedEntry, ManagedEntryState, SyncManifest};
 use crate::sync::observe::{matches_manifest_entry, observe_target};
 use crate::sync::types::{
     ConflictKind, DesiredPayload, DesiredTarget, ObservedTargetState, PlanOptions, SyncConflict,
-    SyncOp, SyncOpKind, SyncPlan, SyncWarning, SyncWarningKind,
+    SyncOp, SyncOpKind, SyncOpOrigin, SyncPlan, SyncWarning, SyncWarningKind,
 };
 
 struct PlanAccumulator {
@@ -93,6 +93,113 @@ pub fn plan_sync(
     })
 }
 
+/// Explicit per-target reconciliation state computed from
+/// `(desired, manifest_entry, observed_disk, nested_symlinks, options)`.
+enum DesiredReconciliation {
+    BlockedNestedSymlinks { count: usize },
+    CreateMissing { origin: SyncOpOrigin },
+    BlockedUnmanagedSpecial,
+    BlockedUnmanagedCollision,
+    AdoptUnmanaged,
+    BlockedManagedSpecial,
+    InSync,
+    BlockedManagedDrift,
+    UpdateOrReplace { origin: SyncOpOrigin },
+}
+
+enum RemovalReconciliation {
+    BlockedNestedSymlinks { count: usize },
+    PruneMissing,
+    BlockedManagedSpecial,
+    BlockedManagedDrift,
+    RemovePresent { origin: SyncOpOrigin },
+}
+
+fn classify_desired_target(
+    target: &DesiredTarget,
+    manifest_entry: Option<&ManagedEntry>,
+    observed: &ObservedTargetState,
+    nested_symlinks: &[PathBuf],
+    options: &PlanOptions,
+) -> DesiredReconciliation {
+    if !nested_symlinks.is_empty() {
+        return DesiredReconciliation::BlockedNestedSymlinks {
+            count: nested_symlinks.len(),
+        };
+    }
+
+    match (observed, manifest_entry) {
+        (ObservedTargetState::Missing, entry) => DesiredReconciliation::CreateMissing {
+            origin: if entry.is_some() {
+                SyncOpOrigin::OverwriteDrift
+            } else {
+                SyncOpOrigin::Normal
+            },
+        },
+        (ObservedTargetState::Other, None) => DesiredReconciliation::BlockedUnmanagedSpecial,
+        (_, None) => {
+            if options.approves_unmanaged(&target.target_path) {
+                DesiredReconciliation::AdoptUnmanaged
+            } else {
+                DesiredReconciliation::BlockedUnmanagedCollision
+            }
+        }
+        (ObservedTargetState::Other, Some(_)) => DesiredReconciliation::BlockedManagedSpecial,
+        (obs, Some(entry)) => {
+            if matches_desired_and_manifest(obs, &target.payload, entry) {
+                return DesiredReconciliation::InSync;
+            }
+            // If disk already matches desired payload on a managed target (e.g. stale manifest
+            // after an interrupted write), allow refreshing the manifest without blocking.
+            let already_matches_desired = matches_desired_payload(obs, &target.payload);
+            let drifted = !matches_manifest_entry(obs, entry);
+            if drifted && !already_matches_desired && !options.allow_drift {
+                DesiredReconciliation::BlockedManagedDrift
+            } else {
+                DesiredReconciliation::UpdateOrReplace {
+                    origin: if drifted {
+                        SyncOpOrigin::OverwriteDrift
+                    } else {
+                        SyncOpOrigin::Normal
+                    },
+                }
+            }
+        }
+    }
+}
+
+fn classify_removed_entry(
+    entry: &ManagedEntry,
+    observed: &ObservedTargetState,
+    nested_symlinks: &[PathBuf],
+    options: &PlanOptions,
+) -> RemovalReconciliation {
+    if !nested_symlinks.is_empty() {
+        return RemovalReconciliation::BlockedNestedSymlinks {
+            count: nested_symlinks.len(),
+        };
+    }
+
+    match observed {
+        ObservedTargetState::Missing => RemovalReconciliation::PruneMissing,
+        ObservedTargetState::Other => RemovalReconciliation::BlockedManagedSpecial,
+        obs => {
+            let drifted = !matches_manifest_entry(obs, entry);
+            if drifted && !options.allow_drift {
+                RemovalReconciliation::BlockedManagedDrift
+            } else {
+                RemovalReconciliation::RemovePresent {
+                    origin: if drifted {
+                        SyncOpOrigin::OverwriteDrift
+                    } else {
+                        SyncOpOrigin::Normal
+                    },
+                }
+            }
+        }
+    }
+}
+
 fn plan_desired_target(
     target: &DesiredTarget,
     manifest_entry: Option<&ManagedEntry>,
@@ -111,27 +218,22 @@ fn plan_desired_target(
         });
     }
 
-    if !nested_symlinks.is_empty() {
-        acc.conflicts.push(SyncConflict {
-            agent: target.agent,
-            resource_kind: target.resource_kind,
-            slug: target.slug.clone(),
-            target_path: path.clone(),
-            kind: ConflictKind::UnexpectedEntryKind,
-            message: format!(
-                "target directory {} contains {} nested symlink(s) and cannot be safely backed up or overwritten",
-                path.display(),
-                nested_symlinks.len()
-            ),
-            diff: None,
-        });
-        return Ok(());
-    }
-
-    match (&observed, manifest_entry) {
-        // Target doesn't exist yet -> safe create.
-        (ObservedTargetState::Missing, entry) => {
-            let drifted = entry.is_some();
+    match classify_desired_target(target, manifest_entry, &observed, &nested_symlinks, options) {
+        DesiredReconciliation::BlockedNestedSymlinks { count } => {
+            acc.conflicts.push(SyncConflict {
+                agent: target.agent,
+                resource_kind: target.resource_kind,
+                slug: target.slug.clone(),
+                target_path: path.clone(),
+                kind: ConflictKind::UnexpectedEntryKind,
+                message: format!(
+                    "target directory {} contains {count} nested symlink(s) and cannot be safely backed up or overwritten",
+                    path.display(),
+                ),
+                diff: None,
+            });
+        }
+        DesiredReconciliation::CreateMissing { origin } => {
             let (kind, diff) = build_create_op(path, &target.payload);
             acc.ops.push(SyncOp {
                 agent: target.agent,
@@ -139,117 +241,97 @@ fn plan_desired_target(
                 slug: target.slug.clone(),
                 target_path: path.clone(),
                 kind,
-                drifted,
-                adopts_unmanaged: false,
+                origin,
                 expected_before: observed,
                 diff,
             });
         }
-
-        // Target exists on disk, NOT tracked in manifest -> unmanaged collision!
-        (obs, None) => {
-            if matches!(obs, ObservedTargetState::Other) {
-                acc.conflicts.push(SyncConflict {
-                    agent: target.agent,
-                    resource_kind: target.resource_kind,
-                    slug: target.slug.clone(),
-                    target_path: path.clone(),
-                    kind: ConflictKind::UnexpectedEntryKind,
-                    message: format!(
-                        "unmanaged special filesystem entry exists at {}",
-                        path.display()
-                    ),
-                    diff: None,
-                });
-                return Ok(());
-            }
-
-            let diff = build_transition_diff(path, obs, &target.payload);
-            if !options.approves_unmanaged(path) {
-                acc.conflicts.push(SyncConflict {
-                    agent: target.agent,
-                    resource_kind: target.resource_kind,
-                    slug: target.slug.clone(),
-                    target_path: path.clone(),
-                    kind: ConflictKind::UnmanagedExists,
-                    message: format!(
-                        "unmanaged {} already exists at {}; approve adoption before syncing",
-                        describe_observed_kind(obs),
-                        path.display()
-                    ),
-                    diff: Some(diff),
-                });
-                return Ok(());
-            }
-
-            let kind = build_update_or_replace_op(obs, &target.payload);
+        DesiredReconciliation::BlockedUnmanagedSpecial => {
+            acc.conflicts.push(SyncConflict {
+                agent: target.agent,
+                resource_kind: target.resource_kind,
+                slug: target.slug.clone(),
+                target_path: path.clone(),
+                kind: ConflictKind::UnexpectedEntryKind,
+                message: format!(
+                    "unmanaged special filesystem entry exists at {}",
+                    path.display()
+                ),
+                diff: None,
+            });
+        }
+        DesiredReconciliation::BlockedUnmanagedCollision => {
+            let diff = build_transition_diff(path, &observed, &target.payload);
+            acc.conflicts.push(SyncConflict {
+                agent: target.agent,
+                resource_kind: target.resource_kind,
+                slug: target.slug.clone(),
+                target_path: path.clone(),
+                kind: ConflictKind::UnmanagedExists,
+                message: format!(
+                    "unmanaged {} already exists at {}; approve adoption before syncing",
+                    describe_observed_kind(&observed),
+                    path.display()
+                ),
+                diff: Some(diff),
+            });
+        }
+        DesiredReconciliation::AdoptUnmanaged => {
+            let diff = build_transition_diff(path, &observed, &target.payload);
+            let kind = build_update_or_replace_op(&observed, &target.payload);
             acc.ops.push(SyncOp {
                 agent: target.agent,
                 resource_kind: target.resource_kind,
                 slug: target.slug.clone(),
                 target_path: path.clone(),
                 kind,
-                drifted: false,
-                adopts_unmanaged: true,
+                origin: SyncOpOrigin::AdoptUnmanaged,
                 expected_before: observed,
                 diff,
             });
         }
-
-        // Target exists on disk AND is tracked in manifest.
-        (obs, Some(entry)) => {
-            if matches!(obs, ObservedTargetState::Other) {
-                acc.conflicts.push(SyncConflict {
-                    agent: target.agent,
-                    resource_kind: target.resource_kind,
-                    slug: target.slug.clone(),
-                    target_path: path.clone(),
-                    kind: ConflictKind::UnexpectedEntryKind,
-                    message: format!(
-                        "managed target {} was replaced by an unsupported filesystem entry",
-                        path.display()
-                    ),
-                    diff: None,
-                });
-                return Ok(());
-            }
-
-            if matches_desired_and_manifest(obs, &target.payload, entry) {
-                acc.unchanged_count += 1;
-                return Ok(());
-            }
-
-            // If disk already matches desired payload on a managed target (e.g. stale manifest
-            // after an interrupted write), allow refreshing the manifest without blocking.
-            let already_matches_desired = matches_desired_payload(obs, &target.payload);
-            let drifted = !matches_manifest_entry(obs, entry);
-            let diff = build_transition_diff(path, obs, &target.payload);
-
-            if drifted && !already_matches_desired && !options.allow_drift {
-                acc.conflicts.push(SyncConflict {
-                    agent: target.agent,
-                    resource_kind: target.resource_kind,
-                    slug: target.slug.clone(),
-                    target_path: path.clone(),
-                    kind: ConflictKind::ManagedDrift,
-                    message: format!(
-                        "managed target {} was modified externally since last sync",
-                        path.display()
-                    ),
-                    diff: Some(diff),
-                });
-                return Ok(());
-            }
-
-            let kind = build_update_or_replace_op(obs, &target.payload);
+        DesiredReconciliation::BlockedManagedSpecial => {
+            acc.conflicts.push(SyncConflict {
+                agent: target.agent,
+                resource_kind: target.resource_kind,
+                slug: target.slug.clone(),
+                target_path: path.clone(),
+                kind: ConflictKind::UnexpectedEntryKind,
+                message: format!(
+                    "managed target {} was replaced by an unsupported filesystem entry",
+                    path.display()
+                ),
+                diff: None,
+            });
+        }
+        DesiredReconciliation::InSync => {
+            acc.unchanged_count += 1;
+        }
+        DesiredReconciliation::BlockedManagedDrift => {
+            let diff = build_transition_diff(path, &observed, &target.payload);
+            acc.conflicts.push(SyncConflict {
+                agent: target.agent,
+                resource_kind: target.resource_kind,
+                slug: target.slug.clone(),
+                target_path: path.clone(),
+                kind: ConflictKind::ManagedDrift,
+                message: format!(
+                    "managed target {} was modified externally since last sync",
+                    path.display()
+                ),
+                diff: Some(diff),
+            });
+        }
+        DesiredReconciliation::UpdateOrReplace { origin } => {
+            let diff = build_transition_diff(path, &observed, &target.payload);
+            let kind = build_update_or_replace_op(&observed, &target.payload);
             acc.ops.push(SyncOp {
                 agent: target.agent,
                 resource_kind: target.resource_kind,
                 slug: target.slug.clone(),
                 target_path: path.clone(),
                 kind,
-                drifted,
-                adopts_unmanaged: false,
+                origin,
                 expected_before: observed,
                 diff,
             });
@@ -275,25 +357,23 @@ fn plan_removed_entry(
                 .to_owned(),
         });
     }
-    if !nested_symlinks.is_empty() {
-        acc.conflicts.push(SyncConflict {
-            agent: entry.agent,
-            resource_kind: entry.resource_kind,
-            slug: entry.slug.clone(),
-            target_path: path.to_path_buf(),
-            kind: ConflictKind::UnexpectedEntryKind,
-            message: format!(
-                "managed directory {} contains {} nested symlink(s) and cannot be safely backed up or removed",
-                path.display(),
-                nested_symlinks.len()
-            ),
-            diff: None,
-        });
-        return Ok(());
-    }
 
-    match &observed {
-        ObservedTargetState::Missing => {
+    match classify_removed_entry(entry, &observed, &nested_symlinks, options) {
+        RemovalReconciliation::BlockedNestedSymlinks { count } => {
+            acc.conflicts.push(SyncConflict {
+                agent: entry.agent,
+                resource_kind: entry.resource_kind,
+                slug: entry.slug.clone(),
+                target_path: path.to_path_buf(),
+                kind: ConflictKind::UnexpectedEntryKind,
+                message: format!(
+                    "managed directory {} contains {count} nested symlink(s) and cannot be safely backed up or removed",
+                    path.display(),
+                ),
+                diff: None,
+            });
+        }
+        RemovalReconciliation::PruneMissing => {
             // Already deleted externally; still plan removal so manifest is cleaned up.
             let (kind, diff) = build_missing_removal_op(path, entry);
             acc.ops.push(SyncOp {
@@ -302,13 +382,12 @@ fn plan_removed_entry(
                 slug: entry.slug.clone(),
                 target_path: path.to_path_buf(),
                 kind,
-                drifted: true,
-                adopts_unmanaged: false,
+                origin: SyncOpOrigin::OverwriteDrift,
                 expected_before: observed,
                 diff,
             });
         }
-        ObservedTargetState::Other => {
+        RemovalReconciliation::BlockedManagedSpecial => {
             acc.conflicts.push(SyncConflict {
                 agent: entry.agent,
                 resource_kind: entry.resource_kind,
@@ -322,34 +401,31 @@ fn plan_removed_entry(
                 diff: None,
             });
         }
-        obs => {
-            let drifted = !matches_manifest_entry(obs, entry);
-            let diff = build_removal_diff(path, obs);
-            if drifted && !options.allow_drift {
-                acc.conflicts.push(SyncConflict {
-                    agent: entry.agent,
-                    resource_kind: entry.resource_kind,
-                    slug: entry.slug.clone(),
-                    target_path: path.to_path_buf(),
-                    kind: ConflictKind::ManagedDrift,
-                    message: format!(
-                        "managed target {} scheduled for removal was modified externally since last sync",
-                        path.display()
-                    ),
-                    diff: Some(diff),
-                });
-                return Ok(());
-            }
-
-            let kind = build_observed_removal_op(obs);
+        RemovalReconciliation::BlockedManagedDrift => {
+            let diff = build_removal_diff(path, &observed);
+            acc.conflicts.push(SyncConflict {
+                agent: entry.agent,
+                resource_kind: entry.resource_kind,
+                slug: entry.slug.clone(),
+                target_path: path.to_path_buf(),
+                kind: ConflictKind::ManagedDrift,
+                message: format!(
+                    "managed target {} scheduled for removal was modified externally since last sync",
+                    path.display()
+                ),
+                diff: Some(diff),
+            });
+        }
+        RemovalReconciliation::RemovePresent { origin } => {
+            let diff = build_removal_diff(path, &observed);
+            let kind = build_observed_removal_op(&observed);
             acc.ops.push(SyncOp {
                 agent: entry.agent,
                 resource_kind: entry.resource_kind,
                 slug: entry.slug.clone(),
                 target_path: path.to_path_buf(),
                 kind,
-                drifted,
-                adopts_unmanaged: false,
+                origin,
                 expected_before: observed,
                 diff,
             });
@@ -382,22 +458,26 @@ fn matches_desired_and_manifest(
     desired: &DesiredPayload,
     entry: &ManagedEntry,
 ) -> bool {
-    match (observed, desired, entry.entry_kind) {
+    match (observed, desired, &entry.state) {
         (
             ObservedTargetState::File { content_hash: obs },
             DesiredPayload::File { content_hash, .. },
-            ManagedEntryKind::File,
-        ) => obs == content_hash && entry.content_hash.as_deref() == Some(content_hash.as_str()),
+            ManagedEntryState::File {
+                content_hash: manifest_hash,
+            },
+        ) => obs == content_hash && manifest_hash == content_hash,
         (
             ObservedTargetState::Symlink { link_target: obs },
             DesiredPayload::SkillSymlink { source_dir },
-            ManagedEntryKind::Symlink,
-        ) => obs == source_dir && entry.symlink_target.as_deref() == Some(source_dir.as_path()),
+            ManagedEntryState::Symlink { symlink_target },
+        ) => obs == source_dir && symlink_target == source_dir,
         (
             ObservedTargetState::Dir { content_hash: obs },
             DesiredPayload::SkillDirCopy { content_hash, .. },
-            ManagedEntryKind::DirCopy,
-        ) => obs == content_hash && entry.content_hash.as_deref() == Some(content_hash.as_str()),
+            ManagedEntryState::DirCopy {
+                content_hash: manifest_hash,
+            },
+        ) => obs == content_hash && manifest_hash == content_hash,
         _ => false,
     }
 }
@@ -557,15 +637,15 @@ fn build_observed_removal_op(observed: &ObservedTargetState) -> SyncOpKind {
 }
 
 fn build_missing_removal_op(path: &Path, entry: &ManagedEntry) -> (SyncOpKind, TargetDiff) {
-    let kind = match entry.entry_kind {
-        ManagedEntryKind::File => SyncOpKind::RemoveFile {
-            old_hash: entry.content_hash.clone().unwrap_or_default(),
+    let kind = match &entry.state {
+        ManagedEntryState::File { content_hash } => SyncOpKind::RemoveFile {
+            old_hash: content_hash.clone(),
         },
-        ManagedEntryKind::Symlink => SyncOpKind::RemoveSymlink {
-            old_target: entry.symlink_target.clone().unwrap_or_default(),
+        ManagedEntryState::Symlink { symlink_target } => SyncOpKind::RemoveSymlink {
+            old_target: symlink_target.clone(),
         },
-        ManagedEntryKind::DirCopy => SyncOpKind::RemoveDirCopy {
-            old_hash: entry.content_hash.clone().unwrap_or_default(),
+        ManagedEntryState::DirCopy { content_hash } => SyncOpKind::RemoveDirCopy {
+            old_hash: content_hash.clone(),
         },
     };
     let diff = TargetDiff::Summary {
