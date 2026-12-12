@@ -6,8 +6,8 @@ mod preview;
 use patchbay_core::AgentId;
 use rune::{El, ScrollSpec, col, row, text};
 
-use crate::snapshot::{PromptCard, agent_index};
-use crate::state::{PromptPane, ResourceToggle, State};
+use crate::snapshot::PromptCard;
+use crate::state::{PromptPane, State};
 use crate::ui::widgets::{
     ButtonKind, MONO_SMALL, NAME, Palette, SMALL, Tone, agent_toggle, button, dot, empty_state,
     pill, segment_tab, slug_chip,
@@ -75,7 +75,7 @@ fn module_list_pane(s: &State, p: &Palette) -> El {
     let total = s.snapshot.prompts.len();
     let mut list = col().key("prompt-list").w_full().gap(6.0);
 
-    if s.creating_prompt {
+    if s.prompt_editor.is_creating() {
         let label = s
             .draft_slug_candidate()
             .map(|slug| format!("{slug}.md"))
@@ -96,7 +96,8 @@ fn module_list_pane(s: &State, p: &Palette) -> El {
         );
     }
 
-    if s.snapshot.prompts.is_empty() && !s.creating_prompt {
+    if s.snapshot.prompts.is_empty() && !s.prompt_editor.is_creating() && !s.prompt_editor.is_saving()
+    {
         list = list.child(empty_state(p, "prompts-empty", "No prompt modules"));
     }
 
@@ -117,7 +118,7 @@ fn module_list_pane(s: &State, p: &Palette) -> El {
 }
 
 fn module_row(s: &State, p: &Palette, prompt: &PromptCard, idx: usize, total: usize) -> El {
-    let selected = !s.creating_prompt && s.selected_prompt.as_ref() == Some(&prompt.slug);
+    let selected = s.prompt_editor.selected_slug() == Some(&prompt.slug);
     let dirty_edit = selected && s.prompt_editor_dirty();
     let slug_select = prompt.slug.clone();
     let slug_up = prompt.slug.clone();
@@ -147,21 +148,14 @@ fn module_row(s: &State, p: &Palette, prompt: &PromptCard, idx: usize, total: us
 
     let mut toggles = row().gap(4.0);
     for agent in AgentId::ALL {
-        let i = agent_index(agent);
-        let (on, dirty) = s.toggle_state(
-            ResourceToggle::Prompt,
-            &prompt.slug,
-            agent,
-            prompt.enabled[i],
-            prompt.dirty[i],
-        );
+        let display = s.prompt_toggle_display(prompt, agent);
         let slug = prompt.slug.clone();
         toggles = toggles.child(agent_toggle(
             p,
             format!("prompt-toggle-{}-{}", prompt.slug, agent.as_str()),
             agent,
-            on,
-            dirty,
+            display.is_on(),
+            display.is_dirty(),
             format!("{} for {}", prompt.title, agent.display_name()),
             move |s: &mut State| s.toggle_prompt(&slug, agent),
         ));
@@ -273,14 +267,14 @@ fn detail_pane(s: &State, p: &Palette, ag_rendered: String, cap: usize) -> El {
             "prompt-tab-editor",
             "Editor",
             s.prompt_pane == PromptPane::Editor,
-            |s: &mut State| s.prompt_pane = PromptPane::Editor,
+            |s: &mut State| s.set_prompt_pane(PromptPane::Editor),
         ))
         .child(segment_tab(
             p,
             "prompt-tab-preview",
             "Preview",
             s.prompt_pane == PromptPane::Preview,
-            |s: &mut State| s.prompt_pane = PromptPane::Preview,
+            |s: &mut State| s.set_prompt_pane(PromptPane::Preview),
         ));
 
     let top_actions = match s.prompt_pane {

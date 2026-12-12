@@ -12,20 +12,113 @@ use patchbay_core::{
     StoreError, SyncPlan,
 };
 
-use crate::snapshot::{AppSnapshot, BuildInput, PromptBaseline, build_snapshot};
+use crate::snapshot::{AppSnapshot, BuildInput, PromptBaselines, build_snapshot};
 use crate::worker::{Command, Notice};
+
+/// Explicit staging state machine for the worker's discovery report, unmanaged approvals,
+/// and optimistic-concurrency sync plan.
+enum SyncStagingState {
+    /// Before the first discovery + plan refresh has completed.
+    Unscanned { approved: BTreeSet<PathBuf> },
+    /// Latest plan has zero ops and zero blocking conflicts.
+    Clean { report: DiscoveryReport },
+    /// Latest plan has blocking conflicts; user can stage unmanaged path approvals.
+    Blocked {
+        report: DiscoveryReport,
+        approved: BTreeSet<PathBuf>,
+    },
+    /// Latest plan has pending ops and zero conflicts; ready for `ApplySync`.
+    Ready {
+        plan_id: u64,
+        report: DiscoveryReport,
+        plan: SyncPlan,
+        approved: BTreeSet<PathBuf>,
+    },
+}
+
+impl SyncStagingState {
+    fn approved(&self) -> BTreeSet<PathBuf> {
+        match self {
+            SyncStagingState::Unscanned { approved }
+            | SyncStagingState::Blocked { approved, .. }
+            | SyncStagingState::Ready { approved, .. } => approved.clone(),
+            SyncStagingState::Clean { .. } => BTreeSet::new(),
+        }
+    }
+
+    fn report(&self) -> Option<&DiscoveryReport> {
+        match self {
+            SyncStagingState::Unscanned { .. } => None,
+            SyncStagingState::Clean { report, .. }
+            | SyncStagingState::Blocked { report, .. }
+            | SyncStagingState::Ready { report, .. } => Some(report),
+        }
+    }
+
+    fn clear_approvals(&mut self) {
+        match self {
+            SyncStagingState::Unscanned { approved }
+            | SyncStagingState::Blocked { approved, .. }
+            | SyncStagingState::Ready { approved, .. } => approved.clear(),
+            SyncStagingState::Clean { .. } => {}
+        }
+    }
+
+    fn approve_unmanaged(&mut self, path: PathBuf) {
+        match self {
+            SyncStagingState::Unscanned { approved }
+            | SyncStagingState::Blocked { approved, .. }
+            | SyncStagingState::Ready { approved, .. } => {
+                approved.insert(path);
+            }
+            SyncStagingState::Clean { .. } => {
+                *self = SyncStagingState::Unscanned {
+                    approved: BTreeSet::from([path]),
+                };
+            }
+        }
+    }
+
+    fn transition(
+        plan_id: u64,
+        report: DiscoveryReport,
+        plan: SyncPlan,
+        mut approved: BTreeSet<PathBuf>,
+    ) -> Self {
+        // Prune approvals that no longer correspond to an adoption op or unmanaged conflict.
+        approved.retain(|path| {
+            plan.ops
+                .iter()
+                .any(|op| op.adopts_unmanaged() && &op.target_path == path)
+                || plan
+                    .conflicts
+                    .iter()
+                    .any(|c| c.kind == ConflictKind::UnmanagedExists && &c.target_path == path)
+        });
+        if plan.has_conflicts() {
+            SyncStagingState::Blocked { report, approved }
+        } else if plan.has_changes() {
+            SyncStagingState::Ready {
+                plan_id,
+                report,
+                plan,
+                approved,
+            }
+        } else {
+            SyncStagingState::Clean { report }
+        }
+    }
+}
 
 /// Worker-thread state. Never touches Rune.
 pub(super) struct Engine {
     ctx: PathContext,
     store: PatchbayStore,
     scope: Scope,
-    report: Option<DiscoveryReport>,
     snapshot: Arc<AppSnapshot>,
-    baseline: PromptBaseline,
-    approved: BTreeSet<PathBuf>,
-    last_plan: Option<SyncPlan>,
-    plan_id: u64,
+    baselines: PromptBaselines,
+    staging: SyncStagingState,
+    next_plan_id: u64,
 }
 
 impl Engine {
@@ -35,12 +128,12 @@ impl Engine {
             ctx,
             store,
             scope: Scope::Global,
-            report: None,
             snapshot: Arc::new(AppSnapshot::default()),
-            baseline: PromptBaseline::new(),
-            approved: BTreeSet::new(),
-            last_plan: None,
-            plan_id: 0,
+            baselines: PromptBaselines::new(),
+            staging: SyncStagingState::Unscanned {
+                approved: BTreeSet::new(),
+            },
+            next_plan_id: 0,
         }
     }
 
@@ -50,7 +143,7 @@ impl Engine {
 
     fn plan_options(&self) -> PlanOptions {
         PlanOptions {
-            approved_unmanaged: self.approved.clone(),
+            approved_unmanaged: self.staging.approved(),
             ..PlanOptions::default()
         }
     }
@@ -69,7 +162,7 @@ impl Engine {
     fn execute(&mut self, command: Command) -> Result<Option<String>, String> {
         match command {
             Command::Rescan => {
-                self.approved.clear();
+                self.staging.clear_approvals();
                 Ok(None)
             }
             Command::SetSkillEnabled {
@@ -111,7 +204,7 @@ impl Engine {
                     .snapshot
                     .unmanaged
                     .iter()
-                    .filter(|u| u.one_click)
+                    .filter(|u| u.is_one_click())
                     .map(|u| u.slug.clone())
                     .collect();
                 if slugs.is_empty() {
@@ -123,7 +216,7 @@ impl Engine {
                 self.import_candidate(&slug, &entry_path)
             }
             Command::ApproveUnmanaged { path } => {
-                self.approved.insert(path);
+                self.staging.approve_unmanaged(path);
                 Ok(None)
             }
             Command::ApplySync { expected_plan_id } => self.apply(expected_plan_id),
@@ -132,17 +225,16 @@ impl Engine {
         }
     }
 
-    fn ensure_report(&mut self) -> Result<&DiscoveryReport, String> {
-        if self.report.is_none() {
-            let report = discover_all_for_store(&self.store, &self.ctx, &self.scope)
-                .map_err(|e| format!("Discovery failed: {e}"))?;
-            self.report = Some(report);
+    fn current_report(&self) -> Result<DiscoveryReport, String> {
+        match self.staging.report() {
+            Some(report) => Ok(report.clone()),
+            None => discover_all_for_store(&self.store, &self.ctx, &self.scope)
+                .map_err(|e| format!("Discovery failed: {e}")),
         }
-        Ok(self.report.as_ref().expect("report set above"))
     }
 
     fn import_groups(&mut self, slugs: &BTreeSet<Slug>) -> Result<Option<String>, String> {
-        let report = self.ensure_report()?;
+        let report = self.current_report()?;
         let subset = DiscoveryReport {
             shared_skills_dir: report.shared_skills_dir.clone(),
             shared_skills: Vec::new(),
@@ -184,7 +276,7 @@ impl Engine {
         slug: &Slug,
         entry_path: &Path,
     ) -> Result<Option<String>, String> {
-        let report = self.ensure_report()?;
+        let report = self.current_report()?;
         let group = report
             .skill_groups
             .iter()
@@ -229,14 +321,19 @@ impl Engine {
         if !plan.has_changes() {
             return Ok(Some("Already in sync".to_owned()));
         }
-        if expected_plan_id != self.plan_id || self.last_plan.as_ref() != Some(&plan) {
-            return Err("Plan changed; review again".to_owned());
+        match &self.staging {
+            SyncStagingState::Ready {
+                plan_id,
+                plan: staged_plan,
+                ..
+            } if *plan_id == expected_plan_id && staged_plan == &plan => {}
+            _ => return Err("Plan changed; review again".to_owned()),
         }
         let report = self
             .store
             .apply_sync_plan(&plan)
             .map_err(|e| format!("Sync failed: {e}"))?;
-        self.approved.clear();
+        self.staging.clear_approvals();
         Ok(Some(match report.backup_snapshot_id {
             Some(id) => format!("Applied {} change(s) · backup {id}", report.applied_ops),
             None => format!("Applied {} change(s)", report.applied_ops),
@@ -281,19 +378,19 @@ impl Engine {
             .map_err(|e| format!("Failed to read store: {e}"))?;
         let report = discover_all_for_store(&self.store, &self.ctx, &self.scope)
             .map_err(|e| format!("Discovery failed: {e}"))?;
-        let plan = plan_sync_for_store(&self.store, &self.ctx, &self.scope, &self.plan_options())
-            .map_err(|e| format!("Planning failed: {e}"))?;
-        // Prune approvals that no longer correspond to an adoption op or unmanaged conflict.
-        self.approved.retain(|path| {
-            plan.ops
-                .iter()
-                .any(|op| op.adopts_unmanaged && &op.target_path == path)
-                || plan
-                    .conflicts
-                    .iter()
-                    .any(|c| c.kind == ConflictKind::UnmanagedExists && &c.target_path == path)
-        });
-        self.plan_id = self.plan_id.wrapping_add(1);
+        let approved = self.staging.approved();
+        let plan = plan_sync_for_store(
+            &self.store,
+            &self.ctx,
+            &self.scope,
+            &PlanOptions {
+                approved_unmanaged: approved.clone(),
+                ..PlanOptions::default()
+            },
+        )
+        .map_err(|e| format!("Planning failed: {e}"))?;
+        self.next_plan_id = self.next_plan_id.wrapping_add(1);
+        let plan_id = self.next_plan_id;
         let backups = self
             .store
             .list_sync_backups(&self.scope)
@@ -304,13 +401,12 @@ impl Engine {
                 store: &store_snapshot,
                 report: &report,
                 plan: &plan,
-                plan_id: self.plan_id,
+                plan_id,
                 backups: &backups,
             },
-            &mut self.baseline,
+            &mut self.baselines,
         );
-        self.last_plan = Some(plan);
-        self.report = Some(report);
+        self.staging = SyncStagingState::transition(plan_id, report, plan, approved);
         self.snapshot = Arc::new(built);
         Ok(())
     }

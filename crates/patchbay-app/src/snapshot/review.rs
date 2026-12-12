@@ -2,7 +2,7 @@ use std::path::Path;
 
 use patchbay_core::{
     AgentId, ConflictKind, DiffLineKind, FileDiff, PathContext, Slug, StoreSnapshot, SyncOpKind,
-    SyncPlan, TargetDiff,
+    SyncOpOrigin, SyncPlan, TargetDiff,
 };
 
 use crate::snapshot::build::tilde;
@@ -28,12 +28,10 @@ pub(super) fn review_model(
             OpClass::Update => model.updates += 1,
             OpClass::Remove => model.removes += 1,
         }
-        let note = if op.adopts_unmanaged {
-            Some("adopts existing")
-        } else if op.drifted {
-            Some("drifted")
-        } else {
-            None
+        let note = match op.origin {
+            SyncOpOrigin::AdoptUnmanaged => Some("adopts existing"),
+            SyncOpOrigin::OverwriteDrift => Some("drifted"),
+            SyncOpOrigin::Normal => None,
         };
         let (payload, additions, deletions) = diff_payload(ctx, &op.diff);
         model.ops.push(OpRow {

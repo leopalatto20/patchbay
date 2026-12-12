@@ -20,11 +20,9 @@ use rune::Waker;
 use crate::snapshot::AppSnapshot;
 use crate::worker::engine::Engine;
 
-/// What the worker is currently doing (shown in the status chrome).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Active work currently executing on the background worker thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Activity {
-    #[default]
-    Idle,
     Scanning,
     Updating,
     Importing,
@@ -35,7 +33,6 @@ pub enum Activity {
 impl Activity {
     pub fn label(self) -> &'static str {
         match self {
-            Activity::Idle => "Idle",
             Activity::Scanning => "Scanning…",
             Activity::Updating => "Updating…",
             Activity::Importing => "Importing…",

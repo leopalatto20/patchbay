@@ -200,8 +200,10 @@ fn kiro_preview(s: &State, p: &Palette) -> El {
     let files = s.live_kiro_preview();
     let unmanaged = &s.snapshot.prompt_targets.kiro_unmanaged;
 
-    let selected: Option<&KiroPreviewFile> = s
-        .preview_kiro_slug
+    let selected_slug = s
+        .preview_kiro_selection
+        .resolve(|| files.first().map(|f| f.slug.clone()));
+    let selected: Option<&KiroPreviewFile> = selected_slug
         .as_ref()
         .and_then(|slug| files.iter().find(|f| &f.slug == slug))
         .or_else(|| files.first());
@@ -270,7 +272,7 @@ fn kiro_preview(s: &State, p: &Palette) -> El {
                     },
                 )
                 .hover(p.secondary)
-                .on_press(move |s: &mut State| s.preview_kiro_slug = Some(slug.clone()))
+                .on_press(move |s: &mut State| s.select_kiro_preview(slug.clone()))
                 .child(left)
                 .child(
                     text(format_kb(file.bytes))

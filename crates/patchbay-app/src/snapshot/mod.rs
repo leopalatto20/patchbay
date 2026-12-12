@@ -9,7 +9,7 @@ mod build;
 mod preview;
 mod review;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use patchbay_adapters::DiscoveryReport;
@@ -97,6 +97,19 @@ pub struct ImportCandidate {
     pub hash: String,
 }
 
+/// Explicit import-resolution state for an unmanaged discovered skill group.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnmanagedResolution {
+    /// Single-click importable with no diverged copies.
+    OneClick,
+    /// Multiple distinct copies exist; user must choose one eligible candidate.
+    DivergedChoice { candidates: Vec<ImportCandidate> },
+    /// Copies diverged and none of them are eligible for import.
+    DivergedNotImportable,
+    /// Not diverged, but blocked from import (e.g., missing SKILL.md or external/broken symlink).
+    NotImportable,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnmanagedCard {
     pub slug: Slug,
@@ -106,19 +119,42 @@ pub struct UnmanagedCard {
     pub observed: Vec<AgentId>,
     pub path: String,
     pub link_kind: String,
-    pub diverged: bool,
-    /// True when at least one copy can be imported (manually for diverged groups).
-    pub importable: bool,
-    /// True when the single "Import" button can import this skill without a choice.
-    pub one_click: bool,
+    pub resolution: UnmanagedResolution,
     pub diagnostics: Vec<String>,
-    pub candidates: Vec<ImportCandidate>,
     pub preview: Option<String>,
 }
 
 impl UnmanagedCard {
+    pub fn is_one_click(&self) -> bool {
+        matches!(self.resolution, UnmanagedResolution::OneClick)
+    }
+
+    pub fn is_importable(&self) -> bool {
+        matches!(
+            self.resolution,
+            UnmanagedResolution::OneClick | UnmanagedResolution::DivergedChoice { .. }
+        )
+    }
+
+    pub fn is_diverged(&self) -> bool {
+        matches!(
+            self.resolution,
+            UnmanagedResolution::DivergedChoice { .. } | UnmanagedResolution::DivergedNotImportable
+        )
+    }
+
+    #[cfg(test)]
+    pub fn candidates(&self) -> &[ImportCandidate] {
+        match &self.resolution {
+            UnmanagedResolution::DivergedChoice { candidates } => candidates,
+            UnmanagedResolution::OneClick
+            | UnmanagedResolution::DivergedNotImportable
+            | UnmanagedResolution::NotImportable => &[],
+        }
+    }
+
     pub fn has_issue(&self) -> bool {
-        self.diverged || !self.importable || !self.diagnostics.is_empty()
+        !self.is_one_click() || !self.diagnostics.is_empty()
     }
 }
 
@@ -278,10 +314,18 @@ pub struct KiroPreviewFile {
     pub dirty: bool,
 }
 
+/// Lifecycle phase of the UI's immutable worker snapshot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SnapshotPhase {
+    #[default]
+    Loading,
+    Loaded,
+}
+
 /// Everything the UI renders, produced off the UI thread.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AppSnapshot {
-    pub loaded: bool,
+    pub phase: SnapshotPhase,
     pub store_path: String,
     pub agents: Vec<AgentStatus>,
     pub skills: Vec<SkillCard>,
@@ -296,19 +340,73 @@ pub struct AppSnapshot {
 }
 
 impl AppSnapshot {
+    pub fn is_loaded(&self) -> bool {
+        self.phase == SnapshotPhase::Loaded
+    }
+
     pub fn agent(&self, agent: AgentId) -> Option<&AgentStatus> {
         self.agents.iter().find(|a| a.agent == agent)
     }
 
     pub fn one_click_imports(&self) -> usize {
-        self.unmanaged.iter().filter(|u| u.one_click).count()
+        self.unmanaged.iter().filter(|u| u.is_one_click()).count()
     }
 }
 
-/// Last-synced enablement of single-file prompt targets (Antigravity, OpenCode), recorded by the
-/// worker whenever that agent's rendered file has no pending change. Used for dirty pips, since
-/// a single aggregated file can't attribute a pending op to one prompt module.
-pub type PromptBaseline = BTreeMap<AgentId, BTreeSet<Slug>>;
+/// Last-synced baseline state for a single-file prompt target (`GEMINI.md` or `AGENTS.md`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum SingleFileBaseline {
+    /// Never observed clean during this session.
+    #[default]
+    Unknown,
+    /// Observed clean with this exact set of enabled prompt slugs.
+    Captured(BTreeSet<Slug>),
+}
+
+impl SingleFileBaseline {
+    pub fn observe_clean(&mut self, slugs: BTreeSet<Slug>) {
+        *self = SingleFileBaseline::Captured(slugs);
+    }
+
+    pub fn is_prompt_dirty(&self, slug: &Slug, enabled: bool, file_pending: bool) -> bool {
+        if !file_pending {
+            return false;
+        }
+        match self {
+            SingleFileBaseline::Captured(set) => set.contains(slug) != enabled,
+            SingleFileBaseline::Unknown => enabled,
+        }
+    }
+}
+
+/// Tracks clean prompt-enablement baselines for aggregated single-file prompt agents.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PromptBaselines {
+    pub antigravity: SingleFileBaseline,
+    pub opencode: SingleFileBaseline,
+}
+
+impl PromptBaselines {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn slot_mut(&mut self, agent: AgentId) -> Option<&mut SingleFileBaseline> {
+        match agent {
+            AgentId::Antigravity => Some(&mut self.antigravity),
+            AgentId::OpenCode => Some(&mut self.opencode),
+            AgentId::Kiro => None,
+        }
+    }
+
+    pub fn slot(&self, agent: AgentId) -> Option<&SingleFileBaseline> {
+        match agent {
+            AgentId::Antigravity => Some(&self.antigravity),
+            AgentId::OpenCode => Some(&self.opencode),
+            AgentId::Kiro => None,
+        }
+    }
+}
 
 /// Inputs gathered by the worker for one snapshot.
 pub struct BuildInput<'a> {

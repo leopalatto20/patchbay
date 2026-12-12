@@ -15,14 +15,14 @@ use patchbay_core::{
 use crate::snapshot::review::{op_class, review_model};
 use crate::snapshot::{
     AgentFlags, AgentStatus, AppSnapshot, BackupCard, BuildInput, ImportCandidate, OpClass,
-    PromptBaseline, PromptCard, PromptTargets, SkillCard, TargetState, UnmanagedCard,
-    UnmanagedSteeringFile, agent_index,
+    PromptBaselines, PromptCard, PromptTargets, SkillCard, SnapshotPhase, TargetState,
+    UnmanagedCard, UnmanagedResolution, UnmanagedSteeringFile, agent_index,
 };
 
 const PREVIEW_MAX_LINES: usize = 14;
 const PREVIEW_MAX_CHARS: usize = 1_200;
 
-pub fn build_snapshot(input: &BuildInput<'_>, baseline: &mut PromptBaseline) -> AppSnapshot {
+pub fn build_snapshot(input: &BuildInput<'_>, baselines: &mut PromptBaselines) -> AppSnapshot {
     let BuildInput {
         ctx,
         store,
@@ -121,11 +121,9 @@ pub fn build_snapshot(input: &BuildInput<'_>, baseline: &mut PromptBaseline) -> 
         if installed[agent_index(agent)]
             && !pending.contains_key(&key)
             && !conflicted.contains(&key)
+            && let Some(slot) = baselines.slot_mut(agent)
         {
-            baseline.insert(
-                agent,
-                store.prompts_for(agent).map(|p| p.slug.clone()).collect(),
-            );
+            slot.observe_clean(store.prompts_for(agent).map(|p| p.slug.clone()).collect());
         }
     }
 
@@ -145,11 +143,11 @@ pub fn build_snapshot(input: &BuildInput<'_>, baseline: &mut PromptBaseline) -> 
                     }
                     _ => {
                         let key = (agent, ResourceKind::Prompt, None);
-                        let file_pending = pending.contains_key(&key) || conflicted.contains(&key);
-                        match baseline.get(&agent) {
-                            Some(set) => file_pending && set.contains(&prompt.slug) != enabled[i],
-                            None => file_pending && enabled[i],
-                        }
+                        let file_pending =
+                            pending.contains_key(&key) || conflicted.contains(&key);
+                        baselines.slot(agent).is_some_and(|b| {
+                            b.is_prompt_dirty(&prompt.slug, enabled[i], file_pending)
+                        })
                     }
                 };
             }
@@ -223,7 +221,7 @@ pub fn build_snapshot(input: &BuildInput<'_>, baseline: &mut PromptBaseline) -> 
         .collect();
 
     AppSnapshot {
-        loaded: true,
+        phase: SnapshotPhase::Loaded,
         store_path: tilde(ctx, &ctx.patchbay_dir),
         agents,
         skills,
@@ -283,9 +281,9 @@ fn unmanaged_card(ctx: &PathContext, group: &SkillGroup) -> Option<UnmanagedCard
         diagnostics.push("Not importable".to_owned());
     }
 
-    let mut candidates: Vec<ImportCandidate> = Vec::new();
-    if diverged {
+    let resolution = if diverged {
         let mut seen = BTreeSet::new();
+        let mut candidates = Vec::new();
         for entry in entries.iter().filter(|e| is_skill_entry_eligible(e, false)) {
             let hash = entry.content_hash.clone().unwrap_or_default();
             if !seen.insert(hash.clone()) {
@@ -298,7 +296,16 @@ fn unmanaged_card(ctx: &PathContext, group: &SkillGroup) -> Option<UnmanagedCard
                 hash: hash.chars().take(8).collect(),
             });
         }
-    }
+        if candidates.is_empty() {
+            UnmanagedResolution::DivergedNotImportable
+        } else {
+            UnmanagedResolution::DivergedChoice { candidates }
+        }
+    } else if importable {
+        UnmanagedResolution::OneClick
+    } else {
+        UnmanagedResolution::NotImportable
+    };
 
     let preview = preferred
         .canonical_dir
@@ -317,11 +324,8 @@ fn unmanaged_card(ctx: &PathContext, group: &SkillGroup) -> Option<UnmanagedCard
         observed: group.observed_agents().into_iter().collect(),
         path: tilde(ctx, &preferred.path),
         link_kind: link_kind_label(&preferred.link_kind).to_owned(),
-        diverged,
-        importable,
-        one_click: importable && !diverged,
+        resolution,
         diagnostics,
-        candidates,
         preview,
     })
 }

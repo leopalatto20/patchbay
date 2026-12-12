@@ -78,7 +78,7 @@ fn in_sync_card(s: &State, p: &Palette) -> El {
             ButtonKind::Default,
             true,
             true,
-            |s: &mut State| s.review_pane = ReviewPane::Backups,
+            |s: &mut State| s.set_review_pane(ReviewPane::Backups),
         ));
     }
     card

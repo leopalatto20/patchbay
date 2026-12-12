@@ -32,7 +32,9 @@ pub fn view(s: &State, p: &Palette) -> El {
 
 fn header_section(s: &State, p: &Palette) -> El {
     let review = &s.snapshot.review;
-    let busy = s.busy();
+    let status = s.worker_status();
+    let busy = status.is_busy();
+    let active = status.active_activity();
 
     let mut actions = row().center_y().gap(6.0);
 
@@ -43,7 +45,7 @@ fn header_section(s: &State, p: &Palette) -> El {
     actions = actions.child(button(
         p,
         "review-rescan",
-        if s.activity == Activity::Scanning {
+        if active == Some(Activity::Scanning) {
             "Scanning…"
         } else {
             "Rescan"
@@ -60,7 +62,7 @@ fn header_section(s: &State, p: &Palette) -> El {
 
     // Quick rollback for the latest backup (with inline two-step confirmation).
     if let Some(latest_id) = s.snapshot.latest_backup.clone() {
-        let confirming = s.confirm_rollback_id.as_deref() == Some(latest_id.as_str());
+        let confirming = s.rollback_confirm.is_header_armed_for(&latest_id);
         if confirming {
             let confirm_id = latest_id.clone();
             actions = actions
@@ -76,7 +78,7 @@ fn header_section(s: &State, p: &Palette) -> El {
                 .child(button(
                     p,
                     "rollback-last-confirm",
-                    if s.activity == Activity::RollingBack {
+                    if active == Some(Activity::RollingBack) {
                         "Rolling back…"
                     } else {
                         "Confirm rollback"
@@ -84,14 +86,14 @@ fn header_section(s: &State, p: &Palette) -> El {
                     ButtonKind::Danger,
                     false,
                     !busy,
-                    move |s: &mut State| s.request_or_confirm_rollback(confirm_id.clone()),
+                    move |s: &mut State| s.request_or_confirm_header_rollback(confirm_id.clone()),
                 ));
         } else {
             let arm_id = latest_id.clone();
             actions = actions.child(button(
                 p,
                 "rollback-last",
-                if s.activity == Activity::RollingBack {
+                if active == Some(Activity::RollingBack) {
                     "Rolling back…"
                 } else {
                     "Rollback last"
@@ -99,14 +101,14 @@ fn header_section(s: &State, p: &Palette) -> El {
                 ButtonKind::Default,
                 false,
                 !busy,
-                move |s: &mut State| s.request_or_confirm_rollback(arm_id.clone()),
+                move |s: &mut State| s.request_or_confirm_header_rollback(arm_id.clone()),
             ));
         }
     }
 
     // Primary Apply CTA
     let n = review.ops.len();
-    let apply_label = if s.activity == Activity::Applying {
+    let apply_label = if active == Some(Activity::Applying) {
         "Applying…".to_owned()
     } else if !review.conflicts.is_empty() {
         format!(
@@ -159,19 +161,14 @@ fn pane_switcher(s: &State, p: &Palette) -> El {
             "review-tab-changes",
             format!("Changes ({pending})"),
             s.review_pane == ReviewPane::Changes,
-            |s: &mut State| {
-                s.review_pane = ReviewPane::Changes;
-                s.cancel_rollback_confirm();
-            },
+            |s: &mut State| s.set_review_pane(ReviewPane::Changes),
         ))
         .child(pane_tab(
             p,
             "review-tab-backups",
             format!("Backups ({backups})"),
             s.review_pane == ReviewPane::Backups,
-            |s: &mut State| {
-                s.review_pane = ReviewPane::Backups;
-            },
+            |s: &mut State| s.set_review_pane(ReviewPane::Backups),
         ))
 }
 
@@ -338,7 +335,7 @@ fn agent_filter_pill(
         } else {
             p.muted
         })
-        .on_press(move |s: &mut State| s.review_agent_filter = agent);
+        .on_press(move |s: &mut State| s.set_review_agent_filter(agent));
 
     if let Some(a) = agent {
         r = r.child(dot(6.0, p.agent(a)));
