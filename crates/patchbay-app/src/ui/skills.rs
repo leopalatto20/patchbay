@@ -8,8 +8,8 @@ use super::widgets::{
     code_block, detail_line, empty_state, pill, slug_chip,
 };
 use super::{content_area, header, header_area, sync_cta};
-use crate::snapshot::{SkillCard, UnmanagedCard, agent_index, agent_short};
-use crate::state::{ResourceToggle, State, StatusFilter};
+use crate::snapshot::{SkillCard, UnmanagedCard, UnmanagedResolution, agent_index, agent_short};
+use crate::state::{State, StatusFilter};
 use crate::worker::Command;
 
 pub fn view(s: &State, p: &Palette) -> El {
@@ -180,8 +180,7 @@ fn canonical_section(s: &State, p: &Palette) -> El {
 }
 
 fn canonical_card(s: &State, p: &Palette, skill: &SkillCard) -> El {
-    let id = format!("can:{}", skill.slug);
-    let expanded = s.expanded.as_deref() == Some(id.as_str());
+    let expanded = s.skill_expansion.is_canonical_expanded(&skill.slug);
     let slug = skill.slug.clone();
 
     let mut title = row()
@@ -201,26 +200,20 @@ fn canonical_card(s: &State, p: &Palette, skill: &SkillCard) -> El {
 
     let mut toggles = row().gap(4.0).pt(1.0);
     for agent in AgentId::ALL {
-        let i = agent_index(agent);
-        let (on, dirty) = s.toggle_state(
-            ResourceToggle::Skill,
-            &skill.slug,
-            agent,
-            skill.enabled[i],
-            skill.dirty[i],
-        );
+        let display = s.skill_toggle_display(skill, agent);
         let slug = slug.clone();
         toggles = toggles.child(agent_toggle(
             p,
             format!("skill-toggle-{}-{}", skill.slug, agent.as_str()),
             agent,
-            on,
-            dirty,
+            display.is_on(),
+            display.is_dirty(),
             format!("{} for {}", skill.name, agent.display_name()),
             move |s: &mut State| s.toggle_skill(&slug, agent),
         ));
     }
 
+    let toggle_slug = skill.slug.clone();
     let main = row()
         .key(format!("skill-card-{}", skill.slug))
         .role("button")
@@ -232,7 +225,7 @@ fn canonical_card(s: &State, p: &Palette, skill: &SkillCard) -> El {
         .py(10.0)
         .gap(12.0)
         .justify_between()
-        .on_press(move |s: &mut State| s.toggle_expanded(id.clone()))
+        .on_press(move |s: &mut State| s.skill_expansion.toggle_canonical(toggle_slug.clone()))
         .child(
             col()
                 .grow(1.0)
@@ -344,8 +337,7 @@ fn unmanaged_section(s: &State, p: &Palette) -> El {
 }
 
 fn unmanaged_card(s: &State, p: &Palette, u: &UnmanagedCard) -> El {
-    let id = format!("unm:{}", u.slug);
-    let expanded = s.expanded.as_deref() == Some(id.as_str());
+    let expanded = s.skill_expansion.is_unmanaged_expanded(&u.slug);
 
     let mut title = row()
         .center_y()
@@ -354,10 +346,10 @@ fn unmanaged_card(s: &State, p: &Palette, u: &UnmanagedCard) -> El {
         .child(text(u.name.clone()).font(NAME).color(p.fg))
         .child(slug_chip(p, u.slug.as_str()))
         .child(pill(p, u.source_label.clone(), Tone::Info));
-    if u.diverged {
+    if u.is_diverged() {
         title = title.child(pill(p, "Diverged", Tone::Warn));
     }
-    if !u.importable {
+    if !u.is_importable() {
         title = title.child(pill(p, "Not importable", Tone::Err));
     }
 
@@ -371,31 +363,46 @@ fn unmanaged_card(s: &State, p: &Palette, u: &UnmanagedCard) -> El {
         (None, None) => el(),
     };
 
-    let action = if u.diverged && !u.candidates.is_empty() {
-        let id = id.clone();
-        button(
-            p,
-            format!("choose-copy-{}", u.slug),
-            "Choose copy",
-            ButtonKind::Default,
-            true,
-            true,
-            move |s: &mut State| s.expanded = Some(id.clone()),
-        )
-    } else {
-        let slug = u.slug.clone();
-        button(
-            p,
-            format!("import-{}", u.slug),
-            "Import",
-            ButtonKind::Soft,
-            true,
-            u.one_click && !s.busy(),
-            move |s: &mut State| s.import_skill(slug.clone()),
-        )
+    let action = match &u.resolution {
+        UnmanagedResolution::DivergedChoice { .. } => {
+            let slug = u.slug.clone();
+            button(
+                p,
+                format!("choose-copy-{}", u.slug),
+                "Choose copy",
+                ButtonKind::Default,
+                true,
+                true,
+                move |s: &mut State| s.skill_expansion.expand_unmanaged(slug.clone()),
+            )
+        }
+        UnmanagedResolution::OneClick => {
+            let slug = u.slug.clone();
+            button(
+                p,
+                format!("import-{}", u.slug),
+                "Import",
+                ButtonKind::Soft,
+                true,
+                !s.busy(),
+                move |s: &mut State| s.import_skill(slug.clone()),
+            )
+        }
+        UnmanagedResolution::NotImportable | UnmanagedResolution::DivergedNotImportable => {
+            let slug = u.slug.clone();
+            button(
+                p,
+                format!("import-{}", u.slug),
+                "Import",
+                ButtonKind::Soft,
+                true,
+                false,
+                move |s: &mut State| s.import_skill(slug.clone()),
+            )
+        }
     };
 
-    let toggle_id = id.clone();
+    let toggle_slug = u.slug.clone();
     let main = row()
         .key(format!("unmanaged-card-{}", u.slug))
         .role("button")
@@ -407,7 +414,7 @@ fn unmanaged_card(s: &State, p: &Palette, u: &UnmanagedCard) -> El {
         .py(10.0)
         .gap(12.0)
         .justify_between()
-        .on_press(move |s: &mut State| s.toggle_expanded(toggle_id.clone()))
+        .on_press(move |s: &mut State| s.skill_expansion.toggle_unmanaged(toggle_slug.clone()))
         .child(
             col()
                 .grow(1.0)
@@ -458,9 +465,9 @@ fn unmanaged_card(s: &State, p: &Palette, u: &UnmanagedCard) -> El {
         if !u.diagnostics.is_empty() {
             detail = detail.child(detail_line(p, "Issues", u.diagnostics.join(", ")));
         }
-        if u.diverged && !u.candidates.is_empty() {
+        if let UnmanagedResolution::DivergedChoice { candidates } = &u.resolution {
             let mut choices = col().key(format!("candidates-{}", u.slug)).gap(5.0);
-            for (i, c) in u.candidates.iter().enumerate() {
+            for (i, c) in candidates.iter().enumerate() {
                 let slug = u.slug.clone();
                 let entry_path = c.entry_path.clone();
                 choices = choices.child(
@@ -499,13 +506,7 @@ fn unmanaged_card(s: &State, p: &Palette, u: &UnmanagedCard) -> El {
                             true,
                             !s.busy(),
                             move |s: &mut State| {
-                                if !s.busy() {
-                                    s.expanded = Some(format!("can:{slug}"));
-                                    s.send(Command::ImportCandidate {
-                                        slug: slug.clone(),
-                                        entry_path: entry_path.clone(),
-                                    });
-                                }
+                                s.import_candidate(slug.clone(), entry_path.clone());
                             },
                         )),
                 );

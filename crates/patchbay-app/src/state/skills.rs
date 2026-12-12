@@ -1,20 +1,78 @@
+use std::path::PathBuf;
+
 use patchbay_core::{AgentId, Slug};
 
-use crate::snapshot::{SkillCard, UnmanagedCard, agent_index};
-use crate::state::{ResourceToggle, State, StatusFilter};
+use crate::snapshot::{AppSnapshot, SkillCard, UnmanagedCard};
+use crate::state::{State, StatusFilter, ToggleDisplayState, WorkerConnection};
 use crate::worker::Command;
 
+/// Explicit expansion state for the Skills view accordion (replaces `"can:"`/`"unm:"` strings).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum SkillExpansion {
+    #[default]
+    Collapsed,
+    Canonical(Slug),
+    Unmanaged(Slug),
+    /// Import is in flight; expands `Canonical(slug)` on success or falls back to `Unmanaged(slug)`.
+    ImportingToCanonical { seq: u64, slug: Slug },
+}
+
+impl SkillExpansion {
+    pub fn is_canonical_expanded(&self, slug: &Slug) -> bool {
+        matches!(self, SkillExpansion::Canonical(s) if s == slug)
+    }
+
+    pub fn is_unmanaged_expanded(&self, slug: &Slug) -> bool {
+        matches!(self, SkillExpansion::Unmanaged(s) if s == slug)
+    }
+
+    pub fn toggle_canonical(&mut self, slug: Slug) {
+        *self = match self {
+            SkillExpansion::Canonical(s) if *s == slug => SkillExpansion::Collapsed,
+            _ => SkillExpansion::Canonical(slug),
+        };
+    }
+
+    pub fn toggle_unmanaged(&mut self, slug: Slug) {
+        *self = match self {
+            SkillExpansion::Unmanaged(s) if *s == slug => SkillExpansion::Collapsed,
+            _ => SkillExpansion::Unmanaged(slug),
+        };
+    }
+
+    pub fn expand_unmanaged(&mut self, slug: Slug) {
+        *self = SkillExpansion::Unmanaged(slug);
+    }
+
+    pub fn reconcile_finished(&mut self, done_seq: u64, snapshot: &AppSnapshot) {
+        if let SkillExpansion::ImportingToCanonical { seq, slug } = self
+            && done_seq >= *seq
+        {
+            let slug = slug.clone();
+            if snapshot.skills.iter().any(|s| s.slug == slug) {
+                *self = SkillExpansion::Canonical(slug);
+            } else if snapshot.unmanaged.iter().any(|u| u.slug == slug) {
+                *self = SkillExpansion::Unmanaged(slug);
+            } else {
+                *self = SkillExpansion::Collapsed;
+            }
+        }
+    }
+
+    pub fn abort_importing_on_disconnect(&mut self) {
+        if let SkillExpansion::ImportingToCanonical { slug, .. } = self {
+            *self = SkillExpansion::Unmanaged(slug.clone());
+        }
+    }
+}
+
 impl State {
+    pub fn skill_toggle_display(&self, skill: &SkillCard, agent: AgentId) -> ToggleDisplayState {
+        self.toggles.skill_display(skill, agent)
+    }
+
     pub fn skill_enabled(&self, skill: &SkillCard, agent: AgentId) -> bool {
-        let i = agent_index(agent);
-        self.toggle_state(
-            ResourceToggle::Skill,
-            &skill.slug,
-            agent,
-            skill.enabled[i],
-            skill.dirty[i],
-        )
-        .0
+        self.skill_toggle_display(skill, agent).is_on()
     }
 
     pub fn search_query(&self) -> String {
@@ -58,18 +116,30 @@ impl State {
             .collect()
     }
 
-    pub fn toggle_expanded(&mut self, id: String) {
-        self.expanded = if self.expanded.as_deref() == Some(id.as_str()) {
-            None
-        } else {
-            Some(id)
-        };
+    pub fn import_skill(&mut self, slug: Slug) {
+        if !self.busy()
+            && let Some(seq) = self.send(Command::ImportSkill { slug: slug.clone() })
+        {
+            if matches!(self.worker, WorkerConnection::Connected { .. }) {
+                self.skill_expansion = SkillExpansion::ImportingToCanonical { seq, slug };
+            } else {
+                self.skill_expansion = SkillExpansion::Canonical(slug);
+            }
+        }
     }
 
-    pub fn import_skill(&mut self, slug: Slug) {
-        if !self.busy() {
-            self.expanded = Some(format!("can:{slug}"));
-            self.send(Command::ImportSkill { slug });
+    pub fn import_candidate(&mut self, slug: Slug, entry_path: PathBuf) {
+        if !self.busy()
+            && let Some(seq) = self.send(Command::ImportCandidate {
+                slug: slug.clone(),
+                entry_path,
+            })
+        {
+            if matches!(self.worker, WorkerConnection::Connected { .. }) {
+                self.skill_expansion = SkillExpansion::ImportingToCanonical { seq, slug };
+            } else {
+                self.skill_expansion = SkillExpansion::Canonical(slug);
+            }
         }
     }
 }

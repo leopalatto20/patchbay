@@ -8,8 +8,8 @@ use rune::Runtime;
 use super::{VIEWPORT, env};
 use crate::snapshot::{
     AgentStatus, AppSnapshot, BackupCard, ConflictRow, DiffKind, DiffPayload, DiffRow, OpClass,
-    OpRow, PromptCard, PromptTargets, ReviewModel, SkillCard, TargetState, UnmanagedCard,
-    UnmanagedSteeringFile,
+    OpRow, PromptCard, PromptTargets, ReviewModel, SkillCard, SnapshotPhase, TargetState,
+    UnmanagedCard, UnmanagedResolution, UnmanagedSteeringFile,
 };
 use crate::state::State;
 use crate::ui;
@@ -38,12 +38,11 @@ fn skill(slug_str: &str, name: &str, enabled: [bool; 3]) -> SkillCard {
     }
 }
 
-fn unmanaged(
-    slug_str: &str,
-    observed: Vec<AgentId>,
-    importable: bool,
-    diverged: bool,
-) -> UnmanagedCard {
+fn unmanaged(slug_str: &str, observed: Vec<AgentId>, resolution: UnmanagedResolution) -> UnmanagedCard {
+    let importable = matches!(
+        resolution,
+        UnmanagedResolution::OneClick | UnmanagedResolution::DivergedChoice { .. }
+    );
     UnmanagedCard {
         slug: slug(slug_str),
         name: slug_str.to_owned(),
@@ -52,15 +51,12 @@ fn unmanaged(
         observed,
         path: format!("~/.agents/skills/{slug_str}"),
         link_kind: "Direct".to_owned(),
-        diverged,
-        importable,
-        one_click: importable && !diverged,
+        resolution,
         diagnostics: if importable {
             vec![]
         } else {
             vec!["Missing SKILL.md".to_owned()]
         },
-        candidates: vec![],
         preview: None,
     }
 }
@@ -68,7 +64,7 @@ fn unmanaged(
 /// Hand-built snapshot for pure view tests (no worker, no filesystem).
 pub fn fixture_snapshot() -> AppSnapshot {
     AppSnapshot {
-        loaded: true,
+        phase: SnapshotPhase::Loaded,
         store_path: "~/.config/patchbay".to_owned(),
         agents: AgentId::ALL
             .iter()
@@ -88,8 +84,16 @@ pub fn fixture_snapshot() -> AppSnapshot {
             ),
         ],
         unmanaged: vec![
-            unmanaged("playwright-cli", vec![AgentId::OpenCode], true, false),
-            unmanaged("broken-helper", vec![AgentId::Kiro], false, false),
+            unmanaged(
+                "playwright-cli",
+                vec![AgentId::OpenCode],
+                UnmanagedResolution::OneClick,
+            ),
+            unmanaged(
+                "broken-helper",
+                vec![AgentId::Kiro],
+                UnmanagedResolution::NotImportable,
+            ),
         ],
         prompts: vec![PromptCard {
             slug: slug("base-rules"),

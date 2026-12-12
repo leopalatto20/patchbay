@@ -9,7 +9,7 @@ use patchbay_core::{AgentId, SyncStrategy};
 use rune::{ChromeInsets, Cx, El, col, el, row, text};
 
 use crate::state::{State, View};
-use crate::worker::{Activity, Notice};
+use crate::worker::Notice;
 use widgets::{
     BODY, ButtonKind, LABEL, MONO_SMALL, Palette, SECTION, SMALL, TITLE, Tone, badge, button, pill,
 };
@@ -55,7 +55,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 }
 
 fn top_bar(s: &State, p: &Palette, insets: ChromeInsets) -> El {
-    let busy = s.activity != Activity::Idle;
+    let status = s.worker_status();
+    let busy = status.is_busy();
     let leading = insets.leading + 12.0;
     let trailing = insets.trailing + 12.0;
     row()
@@ -81,7 +82,7 @@ fn top_bar(s: &State, p: &Palette, insets: ChromeInsets) -> El {
             row()
                 .key("worker-status")
                 .role("status")
-                .label(format!("Worker {}", s.activity.label()))
+                .label(format!("Worker {}", status.label()))
                 .center_y()
                 .gap(6.0)
                 .px(9.0)
@@ -95,7 +96,7 @@ fn top_bar(s: &State, p: &Palette, insets: ChromeInsets) -> El {
                     p.success
                 }))
                 .child(
-                    text(s.activity.label())
+                    text(status.label())
                         .key("worker-label")
                         .font(SMALL)
                         .color(p.muted_fg),
@@ -139,7 +140,7 @@ fn nav_item(
             },
         )
         .hover(p.secondary)
-        .on_press(move |s: &mut State| s.view = target)
+        .on_press(move |s: &mut State| s.set_view(target))
         .child(text(label).font(LABEL).color(p.fg))
         .child(badge(p, format!("{key}-badge"), count, tone))
 }
@@ -188,18 +189,21 @@ fn sidebar(s: &State, p: &Palette) -> El {
             .pb(4.0),
     );
     for agent in AgentId::ALL {
-        let status = snap.agent(agent);
-        let meta = match status {
-            Some(a) if a.installed => format!(
-                "{} · {}",
-                a.enabled_skills,
-                match a.strategy {
-                    SyncStrategy::Symlink => "sym",
-                    SyncStrategy::Copy => "cp",
-                }
-            ),
-            Some(_) => "not found".to_owned(),
-            None => "…".to_owned(),
+        let meta = if !snap.is_loaded() {
+            "…".to_owned()
+        } else {
+            match snap.agent(agent) {
+                Some(a) if a.installed => format!(
+                    "{} · {}",
+                    a.enabled_skills,
+                    match a.strategy {
+                        SyncStrategy::Symlink => "sym",
+                        SyncStrategy::Copy => "cp",
+                    }
+                ),
+                Some(_) => "not found".to_owned(),
+                None => "…".to_owned(),
+            }
         };
         agents = agents.child(
             row()
@@ -300,7 +304,7 @@ pub(crate) fn sync_cta(s: &State, p: &Palette) -> El {
             ButtonKind::Primary,
             false,
             true,
-            |s: &mut State| s.view = View::Review,
+            |s: &mut State| s.set_view(View::Review),
         )
     } else {
         button(
@@ -310,7 +314,7 @@ pub(crate) fn sync_cta(s: &State, p: &Palette) -> El {
             ButtonKind::Default,
             false,
             true,
-            |s: &mut State| s.view = View::Review,
+            |s: &mut State| s.set_view(View::Review),
         )
     }
 }

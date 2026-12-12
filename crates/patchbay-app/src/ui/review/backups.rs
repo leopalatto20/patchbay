@@ -30,7 +30,7 @@ pub(super) fn backups_pane(s: &State, p: &Palette) -> El {
 
 fn backup_card(s: &State, p: &Palette, b: &BackupCard, is_latest: bool) -> El {
     let busy = s.busy();
-    let confirming = s.confirm_rollback_id.as_deref() == Some(b.snapshot_id.as_str());
+    let confirming = s.rollback_confirm.is_card_armed_for(&b.snapshot_id);
 
     let mut title_row = row().center_y().gap(6.0).child(
         text(b.snapshot_id.clone())
@@ -88,7 +88,7 @@ fn backup_card(s: &State, p: &Palette, b: &BackupCard, is_latest: bool) -> El {
                 ButtonKind::Danger,
                 true,
                 !busy,
-                move |s: &mut State| s.request_or_confirm_rollback(id.clone()),
+                move |s: &mut State| s.request_or_confirm_card_rollback(id.clone()),
             ));
     } else {
         let id = b.snapshot_id.clone();
@@ -99,7 +99,7 @@ fn backup_card(s: &State, p: &Palette, b: &BackupCard, is_latest: bool) -> El {
             ButtonKind::Default,
             true,
             !busy,
-            move |s: &mut State| s.request_or_confirm_rollback(id.clone()),
+            move |s: &mut State| s.request_or_confirm_card_rollback(id.clone()),
         ));
     }
 

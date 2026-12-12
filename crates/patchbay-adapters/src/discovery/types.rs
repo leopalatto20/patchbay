@@ -50,6 +50,28 @@ pub struct DiscoveryDiagnostic {
     pub message: String,
 }
 
+/// Explicit importability classification for a discovered skill or prompt entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Importability {
+    /// Valid slug, resolved target, readable content, and no blocking issues.
+    Ready,
+    /// Valid content, but behind an external symlink (requires `include_external_symlinks`).
+    ExternalSymlink,
+    /// Missing slug, broken/cyclic symlink, nested symlinks, invalid frontmatter, or read error.
+    Blocked,
+}
+
+impl Importability {
+    pub fn allows_import(self, include_external_symlinks: bool) -> bool {
+        match self {
+            Importability::Ready => true,
+            Importability::ExternalSymlink => include_external_symlinks,
+            Importability::Blocked => false,
+        }
+    }
+}
+
 /// A skill directory (or symlink) discovered in an agent config dir or `~/.agents/skills/`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiscoveredSkill {
@@ -77,15 +99,28 @@ impl DiscoveredSkill {
         self.link_kind.is_external_symlink()
     }
 
-    /// True if this skill has a valid slug, resolved directory, valid `SKILL.md` frontmatter,
-    /// and no nested symlinks that would cause `PatchbayStore::create_skill_from_dir` to reject it.
-    pub fn is_importable(&self) -> bool {
-        self.suggested_slug.is_some()
+    /// Classifies whether this skill can be imported directly, only with external symlinks
+    /// allowed, or is blocked by validation/symlink issues.
+    pub fn importability(&self) -> Importability {
+        let valid = self.suggested_slug.is_some()
             && self.canonical_dir.is_some()
             && self.content_hash.is_some()
             && self.parsed_name.is_some()
             && !self.has_nested_symlinks
-            && !self.link_kind.is_broken_or_cyclic()
+            && !self.link_kind.is_broken_or_cyclic();
+        if !valid {
+            Importability::Blocked
+        } else if self.is_external_symlink() {
+            Importability::ExternalSymlink
+        } else {
+            Importability::Ready
+        }
+    }
+
+    /// True if this skill has a valid slug, resolved directory, valid `SKILL.md` frontmatter,
+    /// and no nested symlinks that would cause `PatchbayStore::create_skill_from_dir` to reject it.
+    pub fn is_importable(&self) -> bool {
+        self.importability() != Importability::Blocked
     }
 }
 
@@ -115,9 +150,10 @@ impl DiscoveredPrompt {
         self.link_kind.is_external_symlink()
     }
 
-    /// True if this prompt has a valid slug, readable file, and no fatal parse/link errors.
-    pub fn is_importable(&self) -> bool {
-        self.suggested_slug.is_some()
+    /// Classifies whether this prompt can be imported directly, only with external symlinks
+    /// allowed, or is blocked by validation/symlink/read issues.
+    pub fn importability(&self) -> Importability {
+        let valid = self.suggested_slug.is_some()
             && self.canonical_path.is_some()
             && self.content_hash.is_some()
             && !self.link_kind.is_broken_or_cyclic()
@@ -126,7 +162,19 @@ impl DiscoveredPrompt {
                     d.kind,
                     DiscoveryDiagnosticKind::InvalidFrontmatter | DiscoveryDiagnosticKind::IoError
                 )
-            })
+            });
+        if !valid {
+            Importability::Blocked
+        } else if self.is_external_symlink() {
+            Importability::ExternalSymlink
+        } else {
+            Importability::Ready
+        }
+    }
+
+    /// True if this prompt has a valid slug, readable file, and no fatal parse/link errors.
+    pub fn is_importable(&self) -> bool {
+        self.importability() != Importability::Blocked
     }
 }
 

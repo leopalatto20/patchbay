@@ -135,7 +135,7 @@ pub fn settle(rt: &mut Runtime<State>) {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         rt.frame(1.0 / 60.0);
-        if rt.state.inflight == 0 && rt.state.snapshot.loaded {
+        if !rt.state.busy() && rt.state.snapshot.is_loaded() {
             break;
         }
         assert!(Instant::now() < deadline, "worker did not settle");

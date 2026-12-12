@@ -3,7 +3,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::error::{Result, StoreError};
-use crate::sync::manifest::{ManagedEntry, ManagedEntryKind};
+use crate::sync::manifest::{ManagedEntry, ManagedEntryState};
 use crate::sync::types::ObservedTargetState;
 
 /// Deterministically hashes a directory tree (ignoring `.DS_Store` and recording nested symlinks).
@@ -109,16 +109,19 @@ pub(crate) fn matches_manifest_entry(
     observed: &ObservedTargetState,
     entry: &ManagedEntry,
 ) -> bool {
-    match (observed, entry.entry_kind) {
-        (ObservedTargetState::File { content_hash }, ManagedEntryKind::File) => {
-            entry.content_hash.as_deref() == Some(content_hash.as_str())
-        }
-        (ObservedTargetState::Symlink { link_target }, ManagedEntryKind::Symlink) => {
-            entry.symlink_target.as_deref() == Some(link_target.as_path())
-        }
-        (ObservedTargetState::Dir { content_hash }, ManagedEntryKind::DirCopy) => {
-            entry.content_hash.as_deref() == Some(content_hash.as_str())
-        }
+    match (observed, &entry.state) {
+        (
+            ObservedTargetState::File { content_hash: obs },
+            ManagedEntryState::File { content_hash },
+        ) => obs == content_hash,
+        (
+            ObservedTargetState::Symlink { link_target: obs },
+            ManagedEntryState::Symlink { symlink_target },
+        ) => obs == symlink_target,
+        (
+            ObservedTargetState::Dir { content_hash: obs },
+            ManagedEntryState::DirCopy { content_hash },
+        ) => obs == content_hash,
         _ => false,
     }
 }

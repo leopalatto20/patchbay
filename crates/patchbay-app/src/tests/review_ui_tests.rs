@@ -35,12 +35,12 @@ fn review_groups_by_agent_previews_diffs_and_resolves_conflicts() {
 
     // Apply is blocked while conflicts exist.
     rt.click("apply-sync");
-    assert!(rt.state.outbox.is_empty());
+    assert!(rt.state.outbox().is_empty());
 
     // Clicking Replace queues ApproveUnmanaged.
     rt.click("adopt-opencode:agents-md");
     assert_eq!(
-        rt.state.outbox.last(),
+        rt.state.outbox().last(),
         Some(&Command::ApproveUnmanaged {
             path: PathBuf::from("/tmp/opencode/AGENTS.md"),
         })
@@ -78,17 +78,17 @@ fn review_backups_tab_and_two_step_rollback_confirmation() {
 
     // Header Rollback last requires two-step confirmation.
     rt.click("rollback-last");
-    assert!(rt.state.outbox.is_empty());
+    assert!(rt.state.outbox().is_empty());
     assert!(exists(&rt, "rollback-last-confirm"));
     assert!(exists(&rt, "rollback-last-cancel"));
 
     rt.click("rollback-last-cancel");
     assert!(exists(&rt, "rollback-last"));
-    assert!(rt.state.outbox.is_empty());
+    assert!(rt.state.outbox().is_empty());
 
     rt.click("rollback-last");
     rt.click("rollback-last-confirm");
-    assert_eq!(rt.state.outbox.last(), Some(&Command::RollbackLast));
+    assert_eq!(rt.state.outbox().last(), Some(&Command::RollbackLast));
 
     // Switch to Backups tab and restore an older snapshot with two-step confirmation.
     rt.click("review-tab-backups");
@@ -100,7 +100,7 @@ fn review_backups_tab_and_two_step_rollback_confirmation() {
     assert!(exists(&rt, "backup-confirm-20261208T120000Z-b2"));
     rt.click("backup-confirm-20261208T120000Z-b2");
     assert_eq!(
-        rt.state.outbox.last(),
+        rt.state.outbox().last(),
         Some(&Command::RollbackSnapshot {
             snapshot_id: "20261208T120000Z-b2".to_owned(),
         })
@@ -131,4 +131,50 @@ fn review_apply_and_rollback_end_to_end_with_worker() {
     rt.click("rollback-last-confirm");
     settle(&mut rt);
     assert_eq!(rt.state.snapshot.review.ops.len(), expected_ops);
+}
+
+#[test]
+fn rollback_confirm_is_surface_scoped_and_selection_reconciles_on_filter() {
+    use crate::state::{RollbackConfirmState, SelectionState};
+
+    let mut rt = Runtime::new(
+        State::new(None, rich_review_snapshot()),
+        ui::view,
+        VIEWPORT,
+        env(),
+    );
+    rt.frame(0.0);
+    rt.click("nav-review");
+
+    // Pin Kiro op, then filter to Antigravity -> stale pin eagerly reconciles to Auto.
+    rt.click("op-kiro:rust-testing");
+    assert!(matches!(
+        rt.state.review_selection,
+        SelectionState::Pinned(_)
+    ));
+    rt.click("review-filter-antigravity");
+    assert_eq!(rt.state.review_selection, SelectionState::Auto);
+
+    // Arming the header rollback button disarms when switching to Backups tab.
+    rt.click("rollback-last");
+    assert!(matches!(
+        rt.state.rollback_confirm,
+        RollbackConfirmState::ArmedHeaderLatest { .. }
+    ));
+    rt.click("review-tab-backups");
+    assert_eq!(rt.state.rollback_confirm, RollbackConfirmState::Idle);
+
+    // Arming the latest backup card in Backups does NOT arm the header button.
+    rt.click("backup-restore-20261209T180000Z-a1");
+    assert!(matches!(
+        rt.state.rollback_confirm,
+        RollbackConfirmState::ArmedBackupCard { .. }
+    ));
+    assert!(exists(&rt, "backup-confirm-20261209T180000Z-a1"));
+    assert!(exists(&rt, "rollback-last"));
+    assert!(!exists(&rt, "rollback-last-confirm"));
+
+    // Navigating away from Review cancels rollback confirmation.
+    rt.click("nav-skills");
+    assert_eq!(rt.state.rollback_confirm, RollbackConfirmState::Idle);
 }

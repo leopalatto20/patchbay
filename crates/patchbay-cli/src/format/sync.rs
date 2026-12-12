@@ -2,7 +2,7 @@ use std::io::{self, Write};
 
 use patchbay_core::{
     ApplyReport, ConflictKind, RollbackReport, SyncBackupSummary, SyncConflict, SyncOp, SyncOpKind,
-    SyncPlan, SyncWarning, TargetDiff,
+    SyncOpOrigin, SyncPlan, SyncWarning, TargetDiff,
 };
 
 pub fn write_sync_plan(out: &mut impl Write, plan: &SyncPlan) -> io::Result<()> {
@@ -228,17 +228,10 @@ fn write_sync_op(out: &mut impl Write, op: &SyncOp) -> io::Result<()> {
         .as_ref()
         .map(|s| format!(" `{s}`"))
         .unwrap_or_default();
-    let mut tags = Vec::new();
-    if op.adopts_unmanaged {
-        tags.push("adopts-unmanaged");
-    }
-    if op.drifted {
-        tags.push("drifted");
-    }
-    let tag_str = if tags.is_empty() {
-        String::new()
-    } else {
-        format!(" [{}]", tags.join(", "))
+    let tag_str = match op.origin {
+        SyncOpOrigin::Normal => String::new(),
+        SyncOpOrigin::AdoptUnmanaged => " [adopts-unmanaged]".to_owned(),
+        SyncOpOrigin::OverwriteDrift => " [drifted]".to_owned(),
     };
 
     writeln!(

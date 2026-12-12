@@ -6,7 +6,7 @@ use rune::Runtime;
 use super::fixtures::{fixture_runtime, slug};
 use super::{VIEWPORT, exists, fixture_home, label_of, settle, target_of, worker_runtime};
 use crate::snapshot::TargetState;
-use crate::state::{PromptPane, State, StatusFilter, View};
+use crate::state::{PromptPane, SkillExpansion, State, StatusFilter, View};
 use crate::ui;
 use crate::worker::Command;
 
@@ -179,15 +179,21 @@ fn status_filter_segments() {
 fn cards_expand_and_buttons_queue_commands() {
     let mut rt = fixture_runtime();
     rt.click("skill-card-rust-testing");
-    assert_eq!(rt.state.expanded.as_deref(), Some("can:rust-testing"));
+    assert_eq!(
+        rt.state.skill_expansion,
+        SkillExpansion::Canonical(slug("rust-testing"))
+    );
     assert!(exists(&rt, "skill-detail-rust-testing"));
 
     // A toggle inside the card queues a command without collapsing the card.
     rt.click("skill-toggle-rust-testing-kiro");
-    assert_eq!(rt.state.expanded.as_deref(), Some("can:rust-testing"));
     assert_eq!(
-        rt.state.outbox,
-        vec![Command::SetSkillEnabled {
+        rt.state.skill_expansion,
+        SkillExpansion::Canonical(slug("rust-testing"))
+    );
+    assert_eq!(
+        rt.state.outbox(),
+        &[Command::SetSkillEnabled {
             slug: slug("rust-testing"),
             agent: AgentId::Kiro,
             enabled: true
@@ -198,11 +204,11 @@ fn cards_expand_and_buttons_queue_commands() {
     assert!(exists(&rt, "unmanaged-detail-broken-helper"));
     // Not importable: the Import button is disabled.
     rt.click("import-broken-helper");
-    assert_eq!(rt.state.outbox.len(), 1);
+    assert_eq!(rt.state.outbox().len(), 1);
 
     rt.click("import-playwright-cli");
     assert_eq!(
-        rt.state.outbox.last(),
+        rt.state.outbox().last(),
         Some(&Command::ImportSkill {
             slug: slug("playwright-cli")
         })
@@ -324,8 +330,8 @@ fn diverged_skill_offers_candidate_imports() {
         .find(|u| u.slug.as_str() == "git-workflow")
         .cloned()
         .unwrap();
-    assert!(git.diverged);
-    assert_eq!(git.candidates.len(), 2);
+    assert!(git.is_diverged());
+    assert_eq!(git.candidates().len(), 2);
 
     rt.click("choose-copy-git-workflow");
     assert!(exists(&rt, "candidates-git-workflow"));
@@ -341,4 +347,71 @@ fn diverged_skill_offers_candidate_imports() {
         .unwrap();
     // Only the agent holding the chosen copy is enabled.
     assert_eq!(imported.enabled.iter().filter(|on| **on).count(), 1);
+}
+
+#[test]
+fn failed_skill_import_reverts_expansion_and_toggle_respects_target_state() {
+    use std::sync::Arc;
+
+    use crate::snapshot::SkillCard;
+    use crate::state::{ResourceToggle, ToggleDisplayState, ToggleTracker};
+    use crate::tests::fixtures::fixture_snapshot;
+    use crate::worker::{Notice, Worker, WorkerEvent};
+
+    let (_tmp, ctx) = fixture_home();
+    let worker = Worker::spawn(ctx).unwrap();
+    let mut state = State::new(Some(worker), fixture_snapshot());
+    state.import_skill(slug("playwright-cli"));
+    assert!(matches!(
+        state.skill_expansion,
+        SkillExpansion::ImportingToCanonical { .. }
+    ));
+
+    // Import fails -> snapshot still has playwright-cli as unmanaged, so expansion falls back.
+    state.apply_event(WorkerEvent::Finished {
+        seq: 1,
+        snapshot: Arc::new(fixture_snapshot()),
+        notice: Some(Notice::Error("Import failed".to_owned())),
+    });
+    assert_eq!(
+        state.skill_expansion,
+        SkillExpansion::Unmanaged(slug("playwright-cli"))
+    );
+
+    // ToggleTracker respects TargetState::Conflict and TargetState::NotInstalled instead of XORing.
+    let card = SkillCard {
+        slug: slug("demo"),
+        name: "Demo".to_owned(),
+        description: "Desc".to_owned(),
+        canonical_dir: "~/.config/patchbay/skills/demo/".to_owned(),
+        supporting_files: vec![],
+        enabled: [true, true, true],
+        dirty: [true, false, true],
+        targets: [
+            TargetState::Conflict,
+            TargetState::NotInstalled,
+            TargetState::PendingCreate,
+        ],
+        preview: String::new(),
+    };
+    let mut tracker = ToggleTracker::default();
+    tracker.stage(1, ResourceToggle::Skill, slug("demo"), AgentId::Antigravity, false);
+    tracker.stage(2, ResourceToggle::Skill, slug("demo"), AgentId::OpenCode, false);
+    tracker.stage(3, ResourceToggle::Skill, slug("demo"), AgentId::Kiro, false);
+
+    // Conflict stays dirty even when toggled off.
+    assert_eq!(
+        tracker.skill_display(&card, AgentId::Antigravity),
+        ToggleDisplayState::OffDirty
+    );
+    // NotInstalled stays clean when toggled.
+    assert_eq!(
+        tracker.skill_display(&card, AgentId::OpenCode),
+        ToggleDisplayState::OffClean
+    );
+    // PendingCreate toggled off cancels creation -> clean.
+    assert_eq!(
+        tracker.skill_display(&card, AgentId::Kiro),
+        ToggleDisplayState::OffClean
+    );
 }

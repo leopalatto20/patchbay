@@ -1,5 +1,6 @@
 //! Background worker integration tests against a temp `PathContext`.
 
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -8,6 +9,7 @@ use patchbay_core::{AgentId, PatchbayStore, Scope, Slug};
 
 use super::fixture_home;
 use crate::snapshot::{AppSnapshot, TargetState};
+use crate::state::{WorkerConnection, WorkerStatus};
 use crate::worker::{Activity, Command, Notice, Worker, WorkerEvent};
 
 /// Sends `command` and waits for its `Finished` event.
@@ -50,7 +52,7 @@ fn scan_toggle_import_apply_and_rollback() {
     // Async scan delivers a snapshot and wakes the UI.
     let (snap, notice) = run(&mut worker, Command::Rescan);
     assert!(notice.is_none(), "{notice:?}");
-    assert!(snap.loaded);
+    assert!(snap.is_loaded());
     assert!(wakes.load(Ordering::SeqCst) >= 2);
     assert_eq!(snap.skills.len(), 2);
     assert_eq!(snap.prompts.len(), 2);
@@ -58,7 +60,7 @@ fn scan_toggle_import_apply_and_rollback() {
     let names: Vec<_> = snap.unmanaged.iter().map(|u| u.slug.as_str()).collect();
     assert_eq!(names, ["broken-helper", "git-workflow", "playwright-cli"]);
     let broken = &snap.unmanaged[0];
-    assert!(!broken.importable && broken.has_issue());
+    assert!(!broken.is_importable() && broken.has_issue());
     assert!(
         broken.diagnostics.iter().any(|d| d == "Missing SKILL.md"),
         "{:?}",
@@ -187,7 +189,7 @@ fn errors_are_reported_without_losing_the_snapshot() {
         notice,
         Some(Notice::Error("No sync backup to roll back".to_owned()))
     );
-    assert!(snap.loaded);
+    assert!(snap.is_loaded());
     let (_, notice) = run(
         &mut worker,
         Command::ImportSkill {
@@ -325,12 +327,16 @@ fn disconnected_worker_clears_busy_and_reports_error() {
         Some(Worker::disconnected_for_test()),
         AppSnapshot::default(),
     );
-    state.inflight = 1;
-    state.activity = Activity::Scanning;
+    if let WorkerConnection::Connected { status, .. } = &mut state.worker {
+        *status = WorkerStatus::Busy {
+            inflight: NonZeroUsize::MIN,
+            activity: Activity::Scanning,
+        };
+    }
 
     assert!(state.drain_worker());
     assert!(!state.busy());
-    assert_eq!(state.activity, Activity::Idle);
+    assert_eq!(state.worker_status(), WorkerStatus::Idle);
     assert_eq!(
         state.notice,
         Some(Notice::Error("Worker stopped".to_owned()))
@@ -339,7 +345,7 @@ fn disconnected_worker_clears_busy_and_reports_error() {
     // Subsequent commands do not silently succeed or re-enter busy state.
     assert_eq!(state.send(Command::Rescan), None);
     assert!(!state.busy());
-    assert!(state.outbox.is_empty());
+    assert!(state.outbox().is_empty());
     assert_eq!(
         state.notice,
         Some(Notice::Error("Worker stopped".to_owned()))
@@ -350,7 +356,6 @@ fn disconnected_worker_clears_busy_and_reports_error() {
 fn clean_finished_event_clears_stale_error_notice() {
     let mut state = crate::state::State::new(None, AppSnapshot::default());
     state.notice = Some(Notice::Error("3 conflict(s) block sync".to_owned()));
-    state.inflight = 1;
     state.apply_event(WorkerEvent::Finished {
         seq: 1,
         snapshot: Arc::new(AppSnapshot::default()),
@@ -362,7 +367,7 @@ fn clean_finished_event_clears_stale_error_notice() {
 
 #[test]
 fn activity_labels() {
-    assert_eq!(Activity::Idle.label(), "Idle");
+    assert_eq!(WorkerStatus::Idle.label(), "Idle");
     assert_eq!(Command::Rescan.activity().label(), "Scanning…");
     assert_eq!(Command::ImportAllSafe.activity().label(), "Importing…");
     assert_eq!(
@@ -454,4 +459,18 @@ fn rollback_specific_snapshot_by_id() {
     assert_eq!(snap.review.ops.len(), initial_ops);
     // Rollback creates a safety snapshot, so backup history grows.
     assert!(snap.backups.len() >= 2);
+}
+
+#[test]
+fn startup_failed_connection_never_queues_outbox_commands() {
+    let mut state = crate::state::State::failed("HOME is not set".to_owned());
+    crate::state::setup(&mut state, Arc::new(|| {}));
+    assert!(state.outbox().is_empty());
+    assert!(!state.busy());
+    assert_eq!(
+        state.notice,
+        Some(Notice::Error("HOME is not set".to_owned()))
+    );
+    assert_eq!(state.send(Command::Rescan), None);
+    assert!(state.outbox().is_empty());
 }
