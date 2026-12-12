@@ -2445,6 +2445,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "patchbay-lint"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

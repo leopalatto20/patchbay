@@ -16,3 +16,4 @@ PatchBay is a native desktop application built with Rust and [Rune](https://gith
 - Never clobber unmanaged user files or symlinks inside target agent directories; only mutate targets tracked in PatchBay's manifest or explicitly approved via diff preview.
 - Never read or write the developer's real `$HOME` in automated tests; always inject a temporary `PathContext`.
 - Keep all `anomalyco/rune` git `rev` pins and `[patch.crates-io]` entries in root `Cargo.toml` on the exact same commit.
+- Model stateful lifecycles, modes, and multi-step confirmations as explicit Rust enums (or typestate phases) rather than coupled booleans, parallel `Option`s, or stringly-typed keys; enforced automatically by `cargo run -p patchbay-lint`, `cargo test -p patchbay-lint`, and workspace Clippy lints (`struct_excessive_bools`, `fn_params_excessive_bools`).

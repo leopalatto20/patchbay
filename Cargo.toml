@@ -5,7 +5,12 @@ members = [
     "crates/patchbay-adapters",
     "crates/patchbay-cli",
     "crates/patchbay-app",
+    "crates/patchbay-lint",
 ]
+
+[workspace.lints.clippy]
+struct_excessive_bools = "deny"
+fn_params_excessive_bools = "deny"
 
 [workspace.package]
 version = "0.1.0"

@@ -122,6 +122,7 @@ pub struct StatusArgs {
 }
 
 #[derive(Debug, Args)]
+#[allow(clippy::struct_excessive_bools)] // Clap CLI flags parsed independently into ImportOptions
 pub struct ImportArgs {
     /// Show discovery report without writing to the canonical store.
     #[arg(long)]
