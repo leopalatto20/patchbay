@@ -264,7 +264,10 @@ cargo fmt --all -- --check
 cargo test --workspace
 cargo run -p patchbay-lint
 cargo clippy --workspace --all-targets -- -D warnings
+.agents/skills/patchbay-feature-map-sync/scripts/check_drift.py --changed
 ```
+
+If `check_drift.py` reports any drift—or if you added features, modules, Rune keys/scenes, worker commands, CLI flags, or agents—update `.agents/feature-map.md` and this skill following `.agents/skills/patchbay-feature-map-sync/SKILL.md`.
 
 For UI changes, also run a headless `--script` or `--scene` capture with `--realtime --chrome` and inspect the PNG to verify layout and `0 overlapping elements`.
 
