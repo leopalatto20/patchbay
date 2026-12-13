@@ -6,8 +6,8 @@ set -euo pipefail
 # and an unmanaged Kiro steering file). Prints the sandbox path to stdout.
 #
 # Usage:
-#   SANDBOX=$(.agents/skills/patchbay-app-testing/scripts/seed_sandbox.sh)
-#   SANDBOX=$(.agents/skills/patchbay-app-testing/scripts/seed_sandbox.sh --with-backup)
+#   SANDBOX=$(.agents/skills/verify-patchbay/scripts/seed_sandbox.sh)
+#   SANDBOX=$(.agents/skills/verify-patchbay/scripts/seed_sandbox.sh --with-backup)
 #   trap 'rm -rf "$SANDBOX"' EXIT
 
 WITH_BACKUP=0
