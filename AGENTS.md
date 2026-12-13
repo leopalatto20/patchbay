@@ -4,9 +4,7 @@ PatchBay is a native desktop application built with Rust and [Rune](https://gith
 
 ## Where to Look
 
-- Feature-to-code map & symptom triage ("something broke → where to fix it"): [.agents/feature-map.md](.agents/feature-map.md)
-- Running, clicking, inspecting, and testing the app & CLI safely: [.agents/skills/patchbay-app-testing/SKILL.md](.agents/skills/patchbay-app-testing/SKILL.md)
-- Keeping the feature map & testing skill synchronized with code changes: [.agents/skills/patchbay-feature-map-sync/SKILL.md](.agents/skills/patchbay-feature-map-sync/SKILL.md)
+- Driving and verifying the app & CLI in a sandbox HOME, with per-feature recipes: [.agents/skills/verify-patchbay/SKILL.md](.agents/skills/verify-patchbay/SKILL.md) and [.agents/skills/verify-patchbay/features/README.md](.agents/skills/verify-patchbay/features/README.md)
 - MVP scope, verified local paths, and build sequence: [docs/mvp-scope.md](docs/mvp-scope.md)
 - Canonical domain model, store, sync engine, diffs, and backups: [crates/patchbay-core/AGENTS.md](crates/patchbay-core/AGENTS.md)
 - Agent discovery and target adapters (Antigravity, OpenCode, Kiro): [crates/patchbay-adapters/AGENTS.md](crates/patchbay-adapters/AGENTS.md)
@@ -20,4 +18,4 @@ PatchBay is a native desktop application built with Rust and [Rune](https://gith
 - Never read or write the developer's real `$HOME` in automated tests; always inject a temporary `PathContext`.
 - Keep all `anomalyco/rune` git `rev` pins and `[patch.crates-io]` entries in root `Cargo.toml` on the exact same commit.
 - Model stateful lifecycles, modes, and multi-step confirmations as explicit Rust enums (or typestate phases) rather than coupled booleans, parallel `Option`s, or stringly-typed keys; enforced automatically by `cargo run -p patchbay-lint`, `cargo test -p patchbay-lint`, and workspace Clippy lints (`struct_excessive_bools`, `fn_params_excessive_bools`).
-- Keep `.agents/feature-map.md` and `.agents/skills/patchbay-app-testing/SKILL.md` in sync whenever adding features or changing modules, UI keys, Rune scenes, worker commands, CLI flags, target agents, or lint rules; follow `.agents/skills/patchbay-feature-map-sync/SKILL.md` and run `.agents/skills/patchbay-feature-map-sync/scripts/check_drift.py` before committing.
+- When a user-facing feature is added, removed, or changes how a user reaches it, update its file in `.agents/skills/verify-patchbay/features/`. Internal refactors need no doc changes; periodic upkeep runs through [.agents/skills/maintain-verification-skill/SKILL.md](.agents/skills/maintain-verification-skill/SKILL.md).
