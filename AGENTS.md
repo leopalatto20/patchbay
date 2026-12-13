@@ -4,6 +4,8 @@ PatchBay is a native desktop application built with Rust and [Rune](https://gith
 
 ## Where to Look
 
+- Feature-to-code map & symptom triage ("something broke → where to fix it"): [.agents/feature-map.md](.agents/feature-map.md)
+- Running, clicking, inspecting, and testing the app & CLI safely: [.agents/skills/patchbay-app-testing/SKILL.md](.agents/skills/patchbay-app-testing/SKILL.md)
 - MVP scope, verified local paths, and build sequence: [docs/mvp-scope.md](docs/mvp-scope.md)
 - Canonical domain model, store, sync engine, diffs, and backups: [crates/patchbay-core/AGENTS.md](crates/patchbay-core/AGENTS.md)
 - Agent discovery and target adapters (Antigravity, OpenCode, Kiro): [crates/patchbay-adapters/AGENTS.md](crates/patchbay-adapters/AGENTS.md)
