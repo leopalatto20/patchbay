@@ -136,9 +136,7 @@ impl PatchbayStore {
         Ok(())
     }
 
-    // -------------------------------------------------------------------------
     // Store-wide settings
-    // -------------------------------------------------------------------------
 
     /// Loads store-wide settings (`config.toml`). Never creates files on an uninitialized store.
     pub fn load_settings(&self) -> Result<StoreSettings> {
@@ -166,9 +164,7 @@ impl PatchbayStore {
         atomic_write_bytes(&config_path, &self.layout.tmp_dir(), bytes.as_bytes())
     }
 
-    // -------------------------------------------------------------------------
     // Shared internal helpers
-    // -------------------------------------------------------------------------
 
     pub(super) fn read_settings_unchecked(&self) -> Result<StoreSettings> {
         let config_path = self.layout.config_file();

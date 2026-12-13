@@ -1,4 +1,4 @@
-//! Palette and small reusable controls matching the LEO-43 prototype.
+//! Palette and reusable UI controls.
 
 use patchbay_core::AgentId;
 use rune::{Color, El, ScrollSpec, TextStyle, col, el, row, text};

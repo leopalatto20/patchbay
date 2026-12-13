@@ -237,7 +237,7 @@ impl AgentAdapter for KiroAdapter {
     }
 }
 
-/// Returns all MVP adapters in deterministic display order.
+/// Returns all built-in adapters in deterministic display order.
 pub fn builtin_adapters() -> Vec<Box<dyn AgentAdapter>> {
     vec![
         Box::new(AntigravityAdapter),

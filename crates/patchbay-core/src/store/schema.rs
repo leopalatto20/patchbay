@@ -21,9 +21,7 @@ pub(crate) struct PromptCatalogEntry {
     pub enabled: BTreeSet<AgentId>,
 }
 
-// ---------------------------------------------------------------------------
 // config.toml
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -77,9 +75,7 @@ pub(crate) fn serialize_config(settings: &StoreSettings, path: &Path) -> Result<
     serialize_toml_pretty(&doc, path)
 }
 
-// ---------------------------------------------------------------------------
 // catalog.toml & scope.toml
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
