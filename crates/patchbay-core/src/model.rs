@@ -55,7 +55,7 @@ impl AgentId {
     }
 }
 
-/// Configuration scope. MVP UI targets `Global`; `Project` is modeled up front to avoid rewrites.
+/// Configuration scope (`Global` or a specific project root).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Scope {
     Global,

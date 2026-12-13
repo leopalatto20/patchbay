@@ -83,8 +83,7 @@ impl EntryLinkKind {
 
 /// Set of target paths currently tracked as managed by PatchBay (e.g., supplied by a sync manifest).
 ///
-/// Until a sync manifest exists, an empty `ManagedTargetSet` still classifies symlinks pointing
-/// into `ctx.patchbay_dir` as [`Ownership::Managed`].
+/// Even when empty, symlinks pointing into `ctx.patchbay_dir` are classified as [`Ownership::Managed`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ManagedTargetSet {
     paths: BTreeSet<PathBuf>,
