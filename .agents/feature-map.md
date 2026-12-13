@@ -3,6 +3,7 @@
 A failure-first navigation map linking every user-facing feature, UI screen, CLI command, and runtime invariant to the exact files and symbols that own it.
 
 > **Testing & interacting with the app?** See [.agents/skills/patchbay-app-testing/SKILL.md](skills/patchbay-app-testing/SKILL.md).
+> **Changed code or added a feature?** Keep this map and the testing skill in sync using [.agents/skills/patchbay-feature-map-sync/SKILL.md](skills/patchbay-feature-map-sync/SKILL.md) (check with `.agents/skills/patchbay-feature-map-sync/scripts/check_drift.py`).
 
 ---
 
@@ -196,13 +197,16 @@ Runs automatically in `cargo test --workspace` and directly via `cargo run -p pa
 3. Add a state handler method in `crates/patchbay-app/src/state/{mod,skills,prompts,review}.rs` (use explicit enums for multi-step states so `patchbay-lint` stays green).
 4. Wire the widget with a unique `.key(...)` (never containing `/`), `.role(...)`, and `.label(...)` in `crates/patchbay-app/src/ui/`.
 5. Add a headless `rune::Runtime` test in `crates/patchbay-app/src/tests/` and verify via `--script` + `--tree` + `--chrome`.
+6. Update this feature map and `.agents/skills/patchbay-app-testing/SKILL.md` (§5 keys), then run `.agents/skills/patchbay-feature-map-sync/scripts/check_drift.py`.
 
 ### Adding a new target coding agent
 1. Add the variant to `AgentId` and `AgentId::ALL` in `crates/patchbay-core/src/model.rs`.
 2. Implement `AgentAdapter` and register it in `builtin_adapters()` in `crates/patchbay-adapters/src/adapters.rs`.
 3. Add the CLI `AgentArg` variant in `crates/patchbay-cli/src/cli.rs`.
 4. Update fixed per-agent arrays (`[bool; 3]`, `[TargetState; 3]`, `agent_index`) in `crates/patchbay-app/src/snapshot/` and agent pills/tabs in `crates/patchbay-app/src/ui/`.
+5. Update this feature map, `.agents/skills/patchbay-app-testing/SKILL.md`, `scripts/seed_sandbox.sh`, and `AGENTS.md`, then run `.agents/skills/patchbay-feature-map-sync/scripts/check_drift.py`.
 
 ### Adding a new Rune debug/screenshot scene
 1. Register `("scene-name", |s: &mut State| { ... })` in `AppSpec.scenes` inside `crates/patchbay-app/src/main.rs` (explicit `&mut State` annotation required).
 2. Verify with `cargo build -p patchbay-app && ./target/debug/patchbay-app --list-scenes` and render with `--scene scene-name --snap /tmp/out.png --realtime --at 0.6 --chrome`.
+3. Add the scene name to §1 of this feature map and §3 of `.agents/skills/patchbay-app-testing/SKILL.md`, then run `.agents/skills/patchbay-feature-map-sync/scripts/check_drift.py`.
