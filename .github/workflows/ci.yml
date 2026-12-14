@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ael:
+    name: AEL architecture check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install AEL
+        run: npm install -g @0xff-ai/ael@0.2.0
+
+      - name: Run AEL check (pull request)
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch origin "$GITHUB_BASE_REF"
+          TARGET="$(git merge-base "origin/$GITHUB_BASE_REF" HEAD)" || exit 1
+          ael --no-daemon check --yes --strict --depth --base "$TARGET" || exit 1
+          ael --no-daemon diff --base "$TARGET" HEAD >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run AEL check (push / dispatch)
+        if: github.event_name != 'pull_request'
+        run: ael --no-daemon check --strict --depth
+
+  lint:
+    name: Rust lints
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Linux graphics/font system headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libegl1-mesa-dev \
+            libfontconfig1-dev \
+            libwayland-dev \
+            libx11-dev \
+            libxcursor-dev \
+            libxi-dev \
+            libxkbcommon-dev \
+            libxrandr-dev
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run patchbay-lint
+        run: cargo run --locked -p patchbay-lint
+
+      - name: Run Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
