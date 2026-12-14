@@ -4,27 +4,23 @@ use patchbay_core::AgentId;
 use rune::{El, col, el, row, text, text_input};
 
 use super::widgets::{
-    BODY, ButtonKind, MONO, NAME, Palette, SECTION, SMALL, Tone, agent_toggle, badge, button,
-    code_block, detail_line, empty_state, pill, slug_chip,
+    BODY, Button, MONO, NAME, Palette, SECTION, SMALL, Tone, agent_toggle, badge, code_block,
+    detail_line, empty_state, pill, slug_chip,
 };
 use super::{content_area, header, header_area, sync_cta};
 use crate::snapshot::{SkillCard, UnmanagedCard, UnmanagedResolution, agent_index, agent_short};
-use crate::state::{State, StatusFilter};
+use crate::state::{State, StatusFilter, ToggleDisplayState};
 use crate::worker::Command;
 
 pub fn view(s: &State, p: &Palette) -> El {
     let actions = row()
-        .child(button(
-            p,
-            "rescan",
-            "Rescan",
-            ButtonKind::Default,
-            false,
-            !s.busy(),
-            |s: &mut State| {
-                s.send(Command::Rescan);
-            },
-        ))
+        .child(
+            Button::new("rescan", "Rescan")
+                .enabled(!s.busy())
+                .build(p, |s: &mut State| {
+                    s.send(Command::Rescan);
+                }),
+        )
         .child(sync_cta(s, p));
 
     let head = header_area(p)
@@ -82,8 +78,7 @@ fn toolbar(s: &State, p: &Palette) -> El {
             p,
             format!("filter-agent-{}", agent.as_str()),
             agent,
-            on,
-            false,
+            ToggleDisplayState::from_flags(on, false),
             format!("Filter {}", agent.display_name()),
             move |s: &mut State| {
                 s.agent_filter = if s.agent_filter == Some(agent) {
@@ -206,8 +201,7 @@ fn canonical_card(s: &State, p: &Palette, skill: &SkillCard) -> El {
             p,
             format!("skill-toggle-{}-{}", skill.slug, agent.as_str()),
             agent,
-            display.is_on(),
-            display.is_dirty(),
+            display,
             format!("{} for {}", skill.name, agent.display_name()),
             move |s: &mut State| s.toggle_skill(&slug, agent),
         ));
@@ -300,19 +294,14 @@ fn unmanaged_section(s: &State, p: &Palette) -> El {
     let cards = s.visible_unmanaged();
     let importable = s.snapshot.one_click_imports();
     let action = if importable > 0 {
-        button(
-            p,
-            "import-all",
-            format!("Import ({importable})"),
-            ButtonKind::Soft,
-            true,
-            !s.busy(),
-            |s: &mut State| {
+        Button::soft("import-all", format!("Import ({importable})"))
+            .small()
+            .enabled(!s.busy())
+            .build(p, |s: &mut State| {
                 if !s.busy() {
                     s.send(Command::ImportAllSafe);
                 }
-            },
-        )
+            })
     } else {
         el()
     };
@@ -366,39 +355,25 @@ fn unmanaged_card(s: &State, p: &Palette, u: &UnmanagedCard) -> El {
     let action = match &u.resolution {
         UnmanagedResolution::DivergedChoice { .. } => {
             let slug = u.slug.clone();
-            button(
-                p,
-                format!("choose-copy-{}", u.slug),
-                "Choose copy",
-                ButtonKind::Default,
-                true,
-                true,
-                move |s: &mut State| s.skill_expansion.expand_unmanaged(slug.clone()),
-            )
+            Button::new(format!("choose-copy-{}", u.slug), "Choose copy")
+                .small()
+                .build(p, move |s: &mut State| {
+                    s.skill_expansion.expand_unmanaged(slug.clone());
+                })
         }
         UnmanagedResolution::OneClick => {
             let slug = u.slug.clone();
-            button(
-                p,
-                format!("import-{}", u.slug),
-                "Import",
-                ButtonKind::Soft,
-                true,
-                !s.busy(),
-                move |s: &mut State| s.import_skill(slug.clone()),
-            )
+            Button::soft(format!("import-{}", u.slug), "Import")
+                .small()
+                .enabled(!s.busy())
+                .build(p, move |s: &mut State| s.import_skill(slug.clone()))
         }
         UnmanagedResolution::NotImportable | UnmanagedResolution::DivergedNotImportable => {
             let slug = u.slug.clone();
-            button(
-                p,
-                format!("import-{}", u.slug),
-                "Import",
-                ButtonKind::Soft,
-                true,
-                false,
-                move |s: &mut State| s.import_skill(slug.clone()),
-            )
+            Button::soft(format!("import-{}", u.slug), "Import")
+                .small()
+                .enabled(false)
+                .build(p, move |s: &mut State| s.import_skill(slug.clone()))
         }
     };
 
@@ -498,17 +473,14 @@ fn unmanaged_card(s: &State, p: &Palette, u: &UnmanagedCard) -> El {
                                     text(c.path.clone()).font(MONO).color(p.muted_fg).truncate(),
                                 ),
                         )
-                        .child(button(
-                            p,
-                            format!("import-candidate-{}-{i}", u.slug),
-                            "Import this",
-                            ButtonKind::Soft,
-                            true,
-                            !s.busy(),
-                            move |s: &mut State| {
-                                s.import_candidate(slug.clone(), entry_path.clone());
-                            },
-                        )),
+                        .child(
+                            Button::soft(format!("import-candidate-{}-{i}", u.slug), "Import this")
+                                .small()
+                                .enabled(!s.busy())
+                                .build(p, move |s: &mut State| {
+                                    s.import_candidate(slug.clone(), entry_path.clone());
+                                }),
+                        ),
                 );
             }
             detail = detail.child(choices);

@@ -2,14 +2,14 @@
 
 use std::path::PathBuf;
 
-use patchbay_core::{AgentId, ResourceKind, Slug, SyncStrategy};
+use patchbay_core::{AgentId, ResourceKind, Slug, SyncOpCategory, SyncStrategy};
 use rune::Runtime;
 
 use super::{VIEWPORT, env};
 use crate::snapshot::{
-    AgentStatus, AppSnapshot, BackupCard, ConflictRow, DiffKind, DiffPayload, DiffRow, OpClass,
-    OpRow, PromptCard, PromptTargets, ReviewModel, SkillCard, SnapshotPhase, TargetState,
-    UnmanagedCard, UnmanagedResolution, UnmanagedSteeringFile,
+    AgentStatus, AppSnapshot, BackupCard, ConflictRow, DiffKind, DiffPayload, DiffRow, OpRow,
+    PromptCard, PromptTargets, ReviewModel, SkillCard, SnapshotPhase, TargetState, UnmanagedCard,
+    UnmanagedResolution, UnmanagedSteeringFile,
 };
 use crate::state::State;
 use crate::ui;
@@ -110,8 +110,6 @@ pub fn fixture_snapshot() -> AppSnapshot {
         prompt_targets: PromptTargets {
             kiro_unmanaged: vec![UnmanagedSteeringFile {
                 filename: "team-external.md".to_owned(),
-                path: "~/.kiro/steering/team-external.md".to_owned(),
-                bytes: 120,
             }],
             ..PromptTargets::default()
         },
@@ -121,7 +119,7 @@ pub fn fixture_snapshot() -> AppSnapshot {
             ops: vec![OpRow {
                 key: "kiro:x".to_owned(),
                 tag: "CREATE SYMLINK",
-                class: OpClass::Create,
+                class: SyncOpCategory::Create,
                 agent: AgentId::Kiro,
                 resource_kind: ResourceKind::Skill,
                 title: "rust-testing".to_owned(),
@@ -139,7 +137,6 @@ pub fn fixture_snapshot() -> AppSnapshot {
             ..ReviewModel::default()
         },
         backups: vec![],
-        latest_backup: None,
     }
 }
 
@@ -162,7 +159,7 @@ pub fn rich_review_snapshot() -> AppSnapshot {
             OpRow {
                 key: "antigravity:gemini".to_owned(),
                 tag: "UPDATE FILE",
-                class: OpClass::Update,
+                class: SyncOpCategory::Update,
                 agent: AgentId::Antigravity,
                 resource_kind: ResourceKind::Prompt,
                 title: "GEMINI.md".to_owned(),
@@ -171,8 +168,6 @@ pub fn rich_review_snapshot() -> AppSnapshot {
                 additions: 2,
                 deletions: 1,
                 payload: DiffPayload::File {
-                    additions: 2,
-                    deletions: 1,
                     rows: vec![
                         DiffRow {
                             kind: DiffKind::Hunk,
@@ -198,7 +193,7 @@ pub fn rich_review_snapshot() -> AppSnapshot {
             OpRow {
                 key: "kiro:rust-testing".to_owned(),
                 tag: "CREATE SYMLINK",
-                class: OpClass::Create,
+                class: SyncOpCategory::Create,
                 agent: AgentId::Kiro,
                 resource_kind: ResourceKind::Skill,
                 title: "rust-testing".to_owned(),
@@ -224,8 +219,6 @@ pub fn rich_review_snapshot() -> AppSnapshot {
             message: "Unmanaged file exists at target".to_owned(),
             adoptable: true,
             payload: Some(DiffPayload::File {
-                additions: 1,
-                deletions: 1,
                 rows: vec![DiffRow {
                     kind: DiffKind::Add,
                     old_line: None,
@@ -256,6 +249,5 @@ pub fn rich_review_snapshot() -> AppSnapshot {
             target_count: 1,
         },
     ];
-    snap.latest_backup = Some("20261209T180000Z-a1".to_owned());
     snap
 }

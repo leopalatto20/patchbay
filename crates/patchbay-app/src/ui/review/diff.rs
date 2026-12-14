@@ -4,8 +4,7 @@ use crate::snapshot::{ConflictRow, DiffKind, DiffPayload, DiffRow, OpRow};
 use crate::state::{ReviewSelection, State};
 use crate::ui::review::tag;
 use crate::ui::widgets::{
-    BODY, ButtonKind, MONO, MONO_SMALL, MONO_TAG, Palette, Tone, agent_pill, button, empty_state,
-    pill,
+    BODY, Button, MONO, MONO_SMALL, MONO_TAG, Palette, Tone, agent_pill, empty_state, pill,
 };
 use crate::worker::Command;
 
@@ -105,19 +104,15 @@ fn conflict_inspector(p: &Palette, c: &ConflictRow, busy: bool) -> El {
     let mut right = row().center_y().gap(6.0);
     if c.adoptable {
         let path = c.target_path.clone();
-        right = right.child(button(
-            p,
-            format!("adopt-{}", c.key),
-            "Replace unmanaged",
-            ButtonKind::Danger,
-            false,
-            !busy,
-            move |s: &mut State| {
-                if !s.busy() {
-                    s.send(Command::ApproveUnmanaged { path: path.clone() });
-                }
-            },
-        ));
+        right = right.child(
+            Button::danger(format!("adopt-{}", c.key), "Replace unmanaged")
+                .enabled(!busy)
+                .build(p, move |s: &mut State| {
+                    if !s.busy() {
+                        s.send(Command::ApproveUnmanaged { path: path.clone() });
+                    }
+                }),
+        );
     }
 
     let header_card = col()

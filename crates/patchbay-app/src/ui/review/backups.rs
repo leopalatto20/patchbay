@@ -3,7 +3,7 @@ use rune::{El, ScrollSpec, col, row, text};
 use crate::snapshot::BackupCard;
 use crate::state::State;
 use crate::ui::widgets::{
-    ButtonKind, MONO, MONO_SMALL, Palette, SMALL, Tone, agent_pill, button, empty_state, pill,
+    Button, MONO, MONO_SMALL, Palette, SMALL, Tone, agent_pill, empty_state, pill,
 };
 
 pub(super) fn backups_pane(s: &State, p: &Palette) -> El {
@@ -72,35 +72,33 @@ fn backup_card(s: &State, p: &Palette, b: &BackupCard, is_latest: bool) -> El {
     if confirming {
         let id = b.snapshot_id.clone();
         right = right
-            .child(button(
-                p,
-                format!("backup-cancel-{}", b.snapshot_id),
-                "Cancel",
-                ButtonKind::Default,
-                true,
-                !busy,
-                |s: &mut State| s.cancel_rollback_confirm(),
-            ))
-            .child(button(
-                p,
-                format!("backup-confirm-{}", b.snapshot_id),
-                "Confirm restore",
-                ButtonKind::Danger,
-                true,
-                !busy,
-                move |s: &mut State| s.request_or_confirm_card_rollback(id.clone()),
-            ));
+            .child(
+                Button::new(format!("backup-cancel-{}", b.snapshot_id), "Cancel")
+                    .small()
+                    .enabled(!busy)
+                    .build(p, |s: &mut State| s.cancel_rollback_confirm()),
+            )
+            .child(
+                Button::danger(
+                    format!("backup-confirm-{}", b.snapshot_id),
+                    "Confirm restore",
+                )
+                .small()
+                .enabled(!busy)
+                .build(p, move |s: &mut State| {
+                    s.request_or_confirm_card_rollback(id.clone())
+                }),
+            );
     } else {
         let id = b.snapshot_id.clone();
-        right = right.child(button(
-            p,
-            format!("backup-restore-{}", b.snapshot_id),
-            "Restore",
-            ButtonKind::Default,
-            true,
-            !busy,
-            move |s: &mut State| s.request_or_confirm_card_rollback(id.clone()),
-        ));
+        right = right.child(
+            Button::new(format!("backup-restore-{}", b.snapshot_id), "Restore")
+                .small()
+                .enabled(!busy)
+                .build(p, move |s: &mut State| {
+                    s.request_or_confirm_card_rollback(id.clone())
+                }),
+        );
     }
 
     row()

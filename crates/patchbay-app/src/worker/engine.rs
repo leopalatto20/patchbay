@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use patchbay_adapters::{
-    DiscoveryReport, ImportOptions, ImportOutcome, ImportSkipReason, discover_all_for_store,
-    enable_agents_for_skill_entry, import_discovered, import_skill, is_skill_entry_eligible,
+    DiscoveryReport, ImportError, ImportOptions, ImportOutcome, ImportSkipReason,
+    discover_all_for_store, import_skill_candidate, import_skill_groups, inspect_workspace,
     plan_sync_for_store,
 };
 use patchbay_core::{
@@ -12,7 +12,7 @@ use patchbay_core::{
     StoreError, SyncPlan,
 };
 
-use crate::snapshot::{AppSnapshot, BuildInput, PromptBaselines, build_snapshot};
+use crate::snapshot::{AppSnapshot, PromptBaselines, build_snapshot};
 use crate::worker::{Command, Notice};
 
 /// Explicit staging state machine for the worker's discovery report, unmanaged approvals,
@@ -148,6 +148,13 @@ impl Engine {
         }
     }
 
+    fn import_options(&self) -> ImportOptions {
+        ImportOptions {
+            scope: self.scope.clone(),
+            ..ImportOptions::default()
+        }
+    }
+
     /// Runs one command, then refreshes the snapshot. Returns a user-facing notice.
     pub(super) fn run(&mut self, command: Command) -> Option<Notice> {
         let result = self.execute(command);
@@ -235,28 +242,8 @@ impl Engine {
 
     fn import_groups(&mut self, slugs: &BTreeSet<Slug>) -> Result<Option<String>, String> {
         let report = self.current_report()?;
-        let subset = DiscoveryReport {
-            shared_skills_dir: report.shared_skills_dir.clone(),
-            shared_skills: Vec::new(),
-            agents: Vec::new(),
-            skill_groups: report
-                .skill_groups
-                .iter()
-                .filter(|g| slugs.contains(&g.slug))
-                .cloned()
-                .collect(),
-            prompt_groups: Vec::new(),
-            diagnostics: Vec::new(),
-        };
-        if subset.skill_groups.is_empty() {
-            return Err("Skill no longer found; rescan".to_owned());
-        }
-        let options = ImportOptions {
-            scope: self.scope.clone(),
-            ..ImportOptions::default()
-        };
-        let result = import_discovered(&self.store, &subset, &options)
-            .map_err(|e| format!("Import failed: {e}"))?;
+        let result = import_skill_groups(&self.store, &report, slugs, &self.import_options())
+            .map_err(format_import_error)?;
         if result.imported.is_empty() {
             let reason = result
                 .skipped
@@ -277,35 +264,18 @@ impl Engine {
         entry_path: &Path,
     ) -> Result<Option<String>, String> {
         let report = self.current_report()?;
-        let group = report
-            .skill_groups
-            .iter()
-            .find(|g| &g.slug == slug)
-            .ok_or_else(|| "Skill no longer found; rescan".to_owned())?;
-        let entry = group
-            .entries
-            .iter()
-            .find(|e| e.path == entry_path && is_skill_entry_eligible(e, false))
-            .ok_or_else(|| "Selected copy is not importable".to_owned())?
-            .clone();
-        // Enable only the agents that hold this exact copy explicitly.
-        let enable_for = enable_agents_for_skill_entry(group, &entry, false, true);
-        let options = ImportOptions {
-            scope: self.scope.clone(),
-            ..ImportOptions::default()
-        };
-        match import_skill(
+        match import_skill_candidate(
             &self.store,
-            &entry,
-            Some(slug.clone()),
-            &enable_for,
-            &options,
+            &report,
+            slug,
+            entry_path,
+            &self.import_options(),
         ) {
             Ok(ImportOutcome::Imported(item)) => Ok(Some(format!("Imported {}", item.slug))),
             Ok(ImportOutcome::Skipped(item)) => {
                 Err(format!("Import skipped: {}", skip_reason(&item.reason)))
             }
-            Err(e) => Err(format!("Import failed: {e}")),
+            Err(err) => Err(format_import_error(err)),
         }
     }
 
@@ -341,28 +311,15 @@ impl Engine {
     }
 
     fn rollback(&mut self, snapshot_id: Option<&str>) -> Result<Option<String>, String> {
-        let target_id = match snapshot_id {
-            Some(id) => id.to_owned(),
-            None => {
-                let backups = self
-                    .store
-                    .list_sync_backups(&self.scope)
-                    .map_err(|e| format!("Rollback failed: {e}"))?;
-                backups
-                    .first()
-                    .ok_or_else(|| "No sync backup to roll back".to_owned())?
-                    .snapshot_id
-                    .clone()
-            }
-        };
         match self
             .store
-            .rollback_sync(&self.scope, &target_id, &RollbackOptions::default())
+            .rollback_sync(&self.scope, snapshot_id, &RollbackOptions::default())
         {
             Ok(report) => Ok(Some(format!(
                 "Rolled back {} ({} restored, {} removed)",
                 report.restored_snapshot_id, report.restored_targets, report.removed_targets
             ))),
+            Err(StoreError::NoSyncBackups) => Err("No sync backup to roll back".to_owned()),
             Err(StoreError::RollbackDrift { count, .. }) => Err(format!(
                 "Rollback blocked: {count} target(s) changed since the backup"
             )),
@@ -372,14 +329,8 @@ impl Engine {
 
     /// Re-reads the store, rediscovers agents, and recomputes the sync plan.
     fn refresh(&mut self) -> Result<(), String> {
-        let store_snapshot = self
-            .store
-            .snapshot(&self.scope)
-            .map_err(|e| format!("Failed to read store: {e}"))?;
-        let report = discover_all_for_store(&self.store, &self.ctx, &self.scope)
-            .map_err(|e| format!("Discovery failed: {e}"))?;
         let approved = self.staging.approved();
-        let plan = plan_sync_for_store(
+        let workspace = inspect_workspace(
             &self.store,
             &self.ctx,
             &self.scope,
@@ -388,27 +339,23 @@ impl Engine {
                 ..PlanOptions::default()
             },
         )
-        .map_err(|e| format!("Planning failed: {e}"))?;
+        .map_err(|e| format!("Refresh failed: {e}"))?;
+
         self.next_plan_id = self.next_plan_id.wrapping_add(1);
         let plan_id = self.next_plan_id;
-        let backups = self
-            .store
-            .list_sync_backups(&self.scope)
-            .map_err(|e| format!("Failed to list backups: {e}"))?;
-        let built = build_snapshot(
-            &BuildInput {
-                ctx: &self.ctx,
-                store: &store_snapshot,
-                report: &report,
-                plan: &plan,
-                plan_id,
-                backups: &backups,
-            },
-            &mut self.baselines,
-        );
-        self.staging = SyncStagingState::transition(plan_id, report, plan, approved);
+        let built = build_snapshot(&self.ctx, &workspace, plan_id, &mut self.baselines);
+        self.staging =
+            SyncStagingState::transition(plan_id, workspace.discovery, workspace.plan, approved);
         self.snapshot = Arc::new(built);
         Ok(())
+    }
+}
+
+fn format_import_error(err: ImportError) -> String {
+    match err {
+        ImportError::NotFound { .. } => "Skill no longer found; rescan".to_owned(),
+        ImportError::NotImportable { reason, .. } => reason,
+        other => format!("Import failed: {other}"),
     }
 }
 

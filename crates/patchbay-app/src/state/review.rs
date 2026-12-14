@@ -4,15 +4,22 @@ use crate::snapshot::{ConflictRow, OpRow};
 use crate::state::{ReviewPane, ReviewSelection, State};
 use crate::worker::Command;
 
+/// Which UI surface initiated a two-step rollback confirmation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RollbackSurface {
+    HeaderLatest,
+    BackupCard,
+}
+
 /// Surface-scoped two-step confirmation state for rollback actions.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum RollbackConfirmState {
     #[default]
     Idle,
-    /// Armed via the header "Rollback last" button.
-    ArmedHeaderLatest { snapshot_id: String },
-    /// Armed via a specific backup card's "Restore" button in the Backups tab.
-    ArmedBackupCard { snapshot_id: String },
+    Armed {
+        surface: RollbackSurface,
+        snapshot_id: String,
+    },
 }
 
 impl RollbackConfirmState {
@@ -20,18 +27,36 @@ impl RollbackConfirmState {
         *self = RollbackConfirmState::Idle;
     }
 
-    pub fn is_header_armed_for(&self, snapshot_id: &str) -> bool {
+    pub fn is_armed_for(&self, surface: RollbackSurface, snapshot_id: &str) -> bool {
         matches!(
             self,
-            RollbackConfirmState::ArmedHeaderLatest { snapshot_id: armed } if armed == snapshot_id
+            RollbackConfirmState::Armed {
+                surface: s,
+                snapshot_id: armed,
+            } if *s == surface && armed == snapshot_id
         )
     }
 
+    pub fn is_header_armed_for(&self, snapshot_id: &str) -> bool {
+        self.is_armed_for(RollbackSurface::HeaderLatest, snapshot_id)
+    }
+
     pub fn is_card_armed_for(&self, snapshot_id: &str) -> bool {
-        matches!(
-            self,
-            RollbackConfirmState::ArmedBackupCard { snapshot_id: armed } if armed == snapshot_id
-        )
+        self.is_armed_for(RollbackSurface::BackupCard, snapshot_id)
+    }
+
+    /// Arms confirmation on the first call, or disarms and returns `Some(snapshot_id)` on the second.
+    pub fn arm_or_confirm(&mut self, surface: RollbackSurface, snapshot_id: String) -> Option<String> {
+        if self.is_armed_for(surface, &snapshot_id) {
+            self.cancel();
+            Some(snapshot_id)
+        } else {
+            *self = RollbackConfirmState::Armed {
+                surface,
+                snapshot_id,
+            };
+            None
+        }
     }
 }
 
@@ -99,20 +124,20 @@ impl State {
     }
 
     pub fn request_or_confirm_header_rollback(&mut self, snapshot_id: String) {
-        if self.rollback_confirm.is_header_armed_for(&snapshot_id) {
-            self.rollback_confirm.cancel();
-            self.dispatch_rollback(snapshot_id);
-        } else {
-            self.rollback_confirm = RollbackConfirmState::ArmedHeaderLatest { snapshot_id };
+        if let Some(id) = self
+            .rollback_confirm
+            .arm_or_confirm(RollbackSurface::HeaderLatest, snapshot_id)
+        {
+            self.dispatch_rollback(id);
         }
     }
 
     pub fn request_or_confirm_card_rollback(&mut self, snapshot_id: String) {
-        if self.rollback_confirm.is_card_armed_for(&snapshot_id) {
-            self.rollback_confirm.cancel();
-            self.dispatch_rollback(snapshot_id);
-        } else {
-            self.rollback_confirm = RollbackConfirmState::ArmedBackupCard { snapshot_id };
+        if let Some(id) = self
+            .rollback_confirm
+            .arm_or_confirm(RollbackSurface::BackupCard, snapshot_id)
+        {
+            self.dispatch_rollback(id);
         }
     }
 
@@ -120,7 +145,7 @@ impl State {
         if self.busy() {
             return;
         }
-        if self.snapshot.latest_backup.as_deref() == Some(snapshot_id.as_str()) {
+        if self.snapshot.latest_backup() == Some(snapshot_id.as_str()) {
             self.send(Command::RollbackLast);
         } else {
             self.send(Command::RollbackSnapshot { snapshot_id });

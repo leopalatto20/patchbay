@@ -152,7 +152,7 @@ fn scan_toggle_import_apply_and_rollback() {
         other => panic!("unexpected notice {other:?}"),
     }
     assert!(snap.review.ops.is_empty());
-    assert!(snap.latest_backup.is_some());
+    assert!(snap.latest_backup().is_some());
     assert!(ctx.home_dir.join(".kiro/skills/rust-testing").is_symlink());
     assert!(ctx.home_dir.join(".gemini/config/GEMINI.md").is_file());
     let base = snap
