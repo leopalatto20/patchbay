@@ -1,0 +1,829 @@
+{
+  "entities": {
+    "constraint.explicit_state_machines": {
+      "verifier_symbols": {
+        "crates::patchbay-lint::tests::workspace_lint::workspace_has_no_implicit_state_machines": {
+          "file": "crates/patchbay-lint/tests/workspace_lint.rs",
+          "signature_hash": "e1b33810754922fd3bd44bd8f7cf7b935f4370b28577f191a8b2d65b80c38b19",
+          "body_hash": "ed6126222d27a5a1a35faf57250ec262582ca2dfce39295abbd762b89d18f196"
+        }
+      }
+    },
+    "constraint.rune_key_no_slash": {
+      "verifier_symbols": {
+        "crates::patchbay-app::src::tests::review_ui_tests::review_groups_by_agent_previews_diffs_and_resolves_conflicts": {
+          "file": "crates/patchbay-app/src/tests/review_ui_tests.rs",
+          "signature_hash": "95952a4abd2ceb2fa204ac29704f477991a5c2a1156a2c553f35c57deb3ee5d1",
+          "body_hash": "6f32bf7e2a5f73a86f518f8a329875ca39678521460a16d455f08e66d34ce71e"
+        }
+      }
+    },
+    "constraint.scope_modeled_upfront": {
+      "verifier_symbols": {
+        "crates::patchbay-core::tests::store_tests::global_and_project_scopes_are_isolated_and_detect_collisions": {
+          "file": "crates/patchbay-core/tests/store_tests.rs",
+          "signature_hash": "bc2a7a3084f95e4751b3dca9e2f3e6a6911f5ebda0edaaf602a504abc7eb09a2",
+          "body_hash": "dd72bc40fbfb11669283c4c18ce2dd08468d6a3c32fb571c5a548eddd23e4085"
+        }
+      }
+    },
+    "invariant.atomic_pre_backed_up_sync": {
+      "verifier_symbols": {
+        "crates::patchbay-core::tests::sync_tests::mid_apply_failure_automatically_rolls_back_earlier_ops": {
+          "file": "crates/patchbay-core/tests/sync_tests.rs",
+          "signature_hash": "200fddf4187beee438c7ee48698f6039c8ab53191a9540357fb5ffca8918d544",
+          "body_hash": "d39741e1bf7cb5597e24447e30da28d755b5bc17c7039189a8cd2eb4a05d156b"
+        },
+        "crates::patchbay-core::tests::sync_tests::toctou_precondition_blocks_when_disk_changes_after_planning": {
+          "file": "crates/patchbay-core/tests/sync_tests.rs",
+          "signature_hash": "ec4bc0c06ba1fa3c67e58c8ab1a9e7dfab8f46aaf0ab25f2dd231bc7ed03dd10",
+          "body_hash": "cf7a4fcecbb1289359421cab8b1b36f86b0727bff56571c4905310d80f945dbb"
+        }
+      }
+    },
+    "invariant.cli_readonly_by_default": {
+      "verifier_symbols": {
+        "crates::patchbay-cli::tests::cli_e2e_tests::read_only_commands_never_create_store_when_uninitialized": {
+          "file": "crates/patchbay-cli/tests/cli_e2e_tests.rs",
+          "signature_hash": "78bc67101f8f9454d8a7932360fc4c35b6898e8fde53048f2a14021f60f47e53",
+          "body_hash": "ecde7121252da629394e3a0fa2d7b3b5c5bf514fbfece7bce948f271e72ccf44"
+        }
+      }
+    },
+    "invariant.deterministic_plan_and_render": {
+      "verifier_symbols": {
+        "crates::patchbay-core::tests::store_tests::settings_and_catalog_toml_are_deterministic_and_corrupt_files_are_never_overwritten": {
+          "file": "crates/patchbay-core/tests/store_tests.rs",
+          "signature_hash": "d6bd15d767406c3764c7b8578ec77c633187273c31b3b45a3e9a2a67504c4bde",
+          "body_hash": "fc05d7edfed02ca331e18473f4bcb8a6aeac34123e73ddd51a9dbfb227fd6070"
+        },
+        "crates::patchbay-core::tests::sync_tests::plan_and_apply_is_idempotent_with_zero_spurious_diffs": {
+          "file": "crates/patchbay-core/tests/sync_tests.rs",
+          "signature_hash": "f26a5c11ffb08f0713efd1d6fa85b45e5a71de0f691e15dbb539dc2cebec9a30",
+          "body_hash": "7e7f552032c18f49ca0c09bb6a043bafcd83a0ac70e58a7a1c2165b643ab7e2d"
+        }
+      }
+    },
+    "invariant.manifest_schema_integrity": {
+      "verifier_symbols": {
+        "crates::patchbay-core::tests::store_tests::settings_and_catalog_toml_are_deterministic_and_corrupt_files_are_never_overwritten": {
+          "file": "crates/patchbay-core/tests/store_tests.rs",
+          "signature_hash": "d6bd15d767406c3764c7b8578ec77c633187273c31b3b45a3e9a2a67504c4bde",
+          "body_hash": "fc05d7edfed02ca331e18473f4bcb8a6aeac34123e73ddd51a9dbfb227fd6070"
+        },
+        "crates::patchbay-core::tests::sync_tests::corrupt_manifest_with_mismatched_entry_kind_and_payload_is_rejected": {
+          "file": "crates/patchbay-core/tests/sync_tests.rs",
+          "signature_hash": "6d3cb38203d9ee04ff26e16472b7a339bcfd208cf00c570e7a9240e52871d029",
+          "body_hash": "6f90b7e47c8f1ddc4f6ac2b04e05e9113ea77cbb3d19892ff4ff2c2eb1754ea0"
+        }
+      }
+    },
+    "invariant.never_clobber_unmanaged_targets": {
+      "verifier_symbols": {
+        "crates::patchbay-adapters::tests::render_sync_tests::end_to_end_sync_and_rollback_across_all_three_agents_preserves_unmanaged_symlinks": {
+          "file": "crates/patchbay-adapters/tests/render_sync_tests.rs",
+          "signature_hash": "70ca0c8d2e3f5bc4c36212192bfcb92a73c6933ff02648f61edacd3c0b795b37",
+          "body_hash": "1be81a3d54dd8bbb91f830f13364ee0413bc775d58aa043662cf201e0b1c964c"
+        },
+        "crates::patchbay-core::tests::sync_tests::unmanaged_file_collision_blocks_until_approved_and_rollback_restores_it": {
+          "file": "crates/patchbay-core/tests/sync_tests.rs",
+          "signature_hash": "1254b9701cef0d3e0b2d5afa1b7af74aff4cb542439d8b5d958ed5785aa0d33a",
+          "body_hash": "2fb7961126e25841c53d5c32082029f2c2b6f9a426fe5f2f04101d1c79eaa989"
+        }
+      }
+    },
+    "invariant.non_blocking_ui_thread": {
+      "verifier_symbols": {
+        "crates::patchbay-app::src::tests::worker_tests::disconnected_worker_clears_busy_and_reports_error": {
+          "file": "crates/patchbay-app/src/tests/worker_tests.rs",
+          "signature_hash": "60cfbb5603f9c79c832fe0034099d02a3e7b6b25dc79759d37eae5dc1c23937d",
+          "body_hash": "94b05101d156de5609e61e9086741f5996c4cc590a63f0a73f7e1eeff741bf0b"
+        },
+        "crates::patchbay-app::src::tests::worker_tests::scan_toggle_import_apply_and_rollback": {
+          "file": "crates/patchbay-app/src/tests/worker_tests.rs",
+          "signature_hash": "7fbcbb6c4792fd15684052efdfb43c62bd41a3b0ae731a4d1073b5c41c32b901",
+          "body_hash": "b7e6975914c097a31908cbad9f3843ac2e8536f9f1bac92eea84bc19e9bf0f4f"
+        }
+      }
+    },
+    "invariant.non_destructive_import_contract": {
+      "verifier_symbols": {
+        "crates::patchbay-adapters::tests::discovery_import_tests::broken_link_in_one_agent_does_not_enable_it_and_fail_policy_is_all_or_nothing": {
+          "file": "crates/patchbay-adapters/tests/discovery_import_tests.rs",
+          "signature_hash": "6aa5c092f28f11f1829b810e85bf32289268c1604283a726df1a74436d9e6a8e",
+          "body_hash": "a362175e926fb39abea004bad285bdd0a2e6a1099a4e7d5ccdcfafb4fa8ec63d"
+        },
+        "crates::patchbay-adapters::tests::discovery_import_tests::include_external_symlinks_imports_without_mutating_source_or_target": {
+          "file": "crates/patchbay-adapters/tests/discovery_import_tests.rs",
+          "signature_hash": "e364c72548fe2b455742a81bebf24d26b34e2b7a20c7fa1eefb699f1205036fd",
+          "body_hash": "8ea1ec8772a9fe197c038b7b2da27e6a71c6d163926896670903564a99d11c8d"
+        },
+        "crates::patchbay-adapters::tests::discovery_import_tests::real_world_symlink_topology_opencode_implicit_pool_and_non_destructive_import": {
+          "file": "crates/patchbay-adapters/tests/discovery_import_tests.rs",
+          "signature_hash": "e14fbc86c020c51a5d85c1b83dc7b5fe84eb1699b2c6073aa70357cafb6ce4e4",
+          "body_hash": "37e8ad763d2bb85efbea0b73aab146036874fcac8a5dae48d04c3a964bcb5702"
+        }
+      }
+    },
+    "invariant.optimistic_plan_apply_guard": {
+      "verifier_symbols": {
+        "crates::patchbay-app::src::tests::worker_tests::apply_rejects_stale_plan_when_disk_changes_and_rescan_clears_approvals": {
+          "file": "crates/patchbay-app/src/tests/worker_tests.rs",
+          "signature_hash": "1205a8fcfef8faaea20fbfcee2600efd93f7f1a605a8d6a1b052a674ef1ef3d3",
+          "body_hash": "d5016b29e690cc189f49ce22507236b5dfb6b1c40a13d464e477e72bffd86d46"
+        }
+      }
+    },
+    "invariant.path_and_symlink_safety": {
+      "verifier_symbols": {
+        "crates::patchbay-core::tests::store_tests::create_skill_from_dir_resolves_top_level_symlink_but_rejects_nested_symlinks": {
+          "file": "crates/patchbay-core/tests/store_tests.rs",
+          "signature_hash": "440329f61a8e9fcb6a5f19b7eb8c60c36a5ba893b8d7b98d9a5a047e970bcad7",
+          "body_hash": "9abebddca19593657cd46ecd61d2d01bf4428346841f52ec43c534effdcc08ef"
+        },
+        "crates::patchbay-core::tests::store_tests::slug_validation_accepts_and_rejects_expected_values": {
+          "file": "crates/patchbay-core/tests/store_tests.rs",
+          "signature_hash": "980cea83586ec82155f71d5d2f9ab621a2cd26b2d0a35c300d8efb2c436b9e54",
+          "body_hash": "39e35b52ccf8e282ae2e03a78931d86629630bc04e87f48d82f38fa339bdde75"
+        },
+        "crates::patchbay-core::tests::sync_tests::nested_symlink_in_target_dir_blocks_at_plan_time_for_adopt_and_remove": {
+          "file": "crates/patchbay-core/tests/sync_tests.rs",
+          "signature_hash": "0e9650fad14b2fc27f16593bebd3df704dc6bc13dbdde168695a87f286c54c68",
+          "body_hash": "9a0a1b4e48caf632144334a9c3ba060be81954c6b158a70ded6d58d9b6ebf911"
+        }
+      }
+    },
+    "invariant.rollback_drift_protection": {
+      "verifier_symbols": {
+        "crates::patchbay-core::tests::sync_tests::rollback_blocks_on_post_sync_drift_unless_forced_and_creates_safety_snapshot": {
+          "file": "crates/patchbay-core/tests/sync_tests.rs",
+          "signature_hash": "ac84cfb9d2604bf3eacd9c340028dcd7be94078ee1d2974dcaa1d0ebed10868a",
+          "body_hash": "0adf7cc3d0b6795de4a6e2252ddba8da33dd4e23829c90f88f889a6febbe6963"
+        }
+      }
+    },
+    "invariant.structured_agent_limit_warnings": {
+      "verifier_symbols": {
+        "crates::patchbay-adapters::tests::discovery_import_tests::opencode_shared_pool_shadow_and_collision_detection": {
+          "file": "crates/patchbay-adapters/tests/discovery_import_tests.rs",
+          "signature_hash": "2aa7308ad10b95259c857637cf0ce03f11846a7dd0580f7b50e40c8d4f4b89c6",
+          "body_hash": "61d9b17e749cbcafea70e67af8e85f8943ebe0af9cc5a418280d02dca3a24931"
+        },
+        "crates::patchbay-adapters::tests::render_sync_tests::antigravity_24kb_cap_and_opencode_shared_shadow_emit_warnings_without_truncating": {
+          "file": "crates/patchbay-adapters/tests/render_sync_tests.rs",
+          "signature_hash": "3770d08a275b01d0fccb3b426dc22cf1978ec2dcfc38b01e96ef1fc0a45d7436",
+          "body_hash": "42da0e3768ec9a4fcfef7fa0908eb97475f2a4df8cc58295686bd986c6365942"
+        },
+        "crates::patchbay-adapters::tests::render_sync_tests::uninstalled_agents_are_skipped_with_warning_and_never_created": {
+          "file": "crates/patchbay-adapters/tests/render_sync_tests.rs",
+          "signature_hash": "d1f7a3e22609e89a6413bbcab8ab8d8bb4ce3da16f0860cabe01f03f63088178",
+          "body_hash": "4c5e520e11c7da67325d625eef8964a6d726b2b277c647ec8640451e1b8309d5"
+        }
+      }
+    },
+    "measure.antigravity_prompt_bytes": {
+      "verifier_symbols": {
+        "crates::patchbay-adapters::tests::discovery_import_tests::antigravity_prompts_and_24kb_limit_warning": {
+          "file": "crates/patchbay-adapters/tests/discovery_import_tests.rs",
+          "signature_hash": "2aeff5e907429ac25eb971658353b75b65c07051055f4f2ca52701b6bb977a86",
+          "body_hash": "7d2fee8c3442e13b798aa375f6f59f5f9a27739662854624330b95ba64e1a489"
+        },
+        "crates::patchbay-adapters::tests::render_sync_tests::antigravity_24kb_cap_and_opencode_shared_shadow_emit_warnings_without_truncating": {
+          "file": "crates/patchbay-adapters/tests/render_sync_tests.rs",
+          "signature_hash": "3770d08a275b01d0fccb3b426dc22cf1978ec2dcfc38b01e96ef1fc0a45d7436",
+          "body_hash": "42da0e3768ec9a4fcfef7fa0908eb97475f2a4df8cc58295686bd986c6365942"
+        }
+      }
+    },
+    "interface.agent_adapter_contract": {
+      "signatures": {
+        "crates::patchbay-adapters::src::adapters::AgentAdapter": {
+          "file": "crates/patchbay-adapters/src/adapters.rs",
+          "signature_hash": "3997e1c42e43659bcc93235d492e6b5f2e11ef5527d79720be2e85f6ee2f2a7c"
+        },
+        "crates::patchbay-adapters::src::adapters::builtin_adapters": {
+          "file": "crates/patchbay-adapters/src/adapters.rs",
+          "signature_hash": "1aa4d9c8b65c22293e658689795bc2098bc7d5156f8a94cca516f2c228e0d5e2"
+        }
+      },
+      "verifier_symbols": {
+        "crates::patchbay-adapters::src::adapters::tests::adapters_resolve_expected_paths_under_fake_home": {
+          "file": "crates/patchbay-adapters/src/adapters.rs",
+          "signature_hash": "a1e53a05e60b85a47a5758c135eeb694231a4c448f612488bff6963ab5ca8d36",
+          "body_hash": "b6e79cd6cb4415c55ca542268b28c5529eea2a57c208c28bd2e053b95d1da443"
+        }
+      }
+    },
+    "interface.store_schema_v1": {
+      "signatures": {
+        "crates::patchbay-core::src::store::schema::CatalogDoc": {
+          "file": "crates/patchbay-core/src/store/schema.rs",
+          "signature_hash": "46732e330f2fc18d6fbc255563392b779be8f0b45b995e6d45cb579f09850608"
+        },
+        "crates::patchbay-core::src::store::schema::ConfigDoc": {
+          "file": "crates/patchbay-core/src/store/schema.rs",
+          "signature_hash": "a3dc1aa91df40e811c20481571ff8e37ea533009ed1f9b49746db4701fd587d0"
+        },
+        "crates::patchbay-core::src::sync::backup::BackupTargetRecord": {
+          "file": "crates/patchbay-core/src/sync/backup.rs",
+          "signature_hash": "93a0ccf12f55879b7ca7958f8d9ba4f9a0c94b89e134d2100a70b6941bdd1682"
+        },
+        "crates::patchbay-core::src::sync::manifest::ManagedEntryWire": {
+          "file": "crates/patchbay-core/src/sync/manifest.rs",
+          "signature_hash": "c229bf30d8ffaa216be6d97250492c711375603cd828f0624d9313c68950d6e6"
+        }
+      }
+    },
+    "interface.worker_protocol": {
+      "signatures": {
+        "crates::patchbay-app::src::snapshot::AppSnapshot": {
+          "file": "crates/patchbay-app/src/snapshot/mod.rs",
+          "signature_hash": "b884f02184012c24e0a93e0eecb2c8eccce877f3874e4cadd85985ef3341c228"
+        },
+        "crates::patchbay-app::src::worker::Command": {
+          "file": "crates/patchbay-app/src/worker/mod.rs",
+          "signature_hash": "eb7d8516887c0aba734e15e7daf0ce91dc4ef8e0a6291d4de3b5b9f9549cf9a3"
+        },
+        "crates::patchbay-app::src::worker::WorkerEvent": {
+          "file": "crates/patchbay-app/src/worker/mod.rs",
+          "signature_hash": "04eeb1386477a0f9234877c7a27282fd71ff607e4be2c32dd8d28ae1c4d921ad"
+        }
+      }
+    },
+    "state.app_ui::worker_status": {
+      "signatures": {
+        "crates::patchbay-app::src::state::WorkerStatus": {
+          "file": "crates/patchbay-app/src/state/mod.rs",
+          "signature_hash": "4bcf898d156c4bcbc5845d3f47b7fca080a9072fd2635b13b6d26b62cdc30c44"
+        }
+      }
+    },
+    "state.app_worker::published_snapshot": {
+      "signatures": {
+        "crates::patchbay-app::src::snapshot::AppSnapshot": {
+          "file": "crates/patchbay-app/src/snapshot/mod.rs",
+          "signature_hash": "b884f02184012c24e0a93e0eecb2c8eccce877f3874e4cadd85985ef3341c228"
+        }
+      }
+    },
+    "state.app_worker::sync_staging": {
+      "signatures": {
+        "crates::patchbay-app::src::worker::engine::SyncStagingState": {
+          "file": "crates/patchbay-app/src/worker/engine.rs",
+          "signature_hash": "6c5fa792b925465e750497b34f0734084ccb83c10be1b6f4e92dbf01c5fe6d58"
+        }
+      }
+    },
+    "state.core_engine::apply_pipeline": {
+      "signatures": {
+        "crates::patchbay-core::src::sync::apply::AppliedOps": {
+          "file": "crates/patchbay-core/src/sync/apply.rs",
+          "signature_hash": "906220d72c8154d7bbe74073d83e6e3cfe10acebdb48143a96d0e92c83e6663d"
+        },
+        "crates::patchbay-core::src::sync::apply::BackedUpApply": {
+          "file": "crates/patchbay-core/src/sync/apply.rs",
+          "signature_hash": "aaf48e457029ff157e844bb859441e9e53253c127c15f1e6b5abb83f339ec765"
+        },
+        "crates::patchbay-core::src::sync::apply::LockedApply": {
+          "file": "crates/patchbay-core/src/sync/apply.rs",
+          "signature_hash": "24c4fa89cf57054e89fe887b69839b20d77889b7a8ab1279b9e6faf75f2b1bbd"
+        },
+        "crates::patchbay-core::src::sync::apply::VerifiedApply": {
+          "file": "crates/patchbay-core/src/sync/apply.rs",
+          "signature_hash": "ae6524c4c4df8d7f0ae12114820cf7a72bdf9afc6dfd9be505280d5d7a1ca6c6"
+        }
+      }
+    },
+    "state.core_engine::canonical_store": {
+      "signatures": {
+        "crates::patchbay-core::src::store::PatchbayStore": {
+          "file": "crates/patchbay-core/src/store/mod.rs",
+          "signature_hash": "977aa2abc8e1cb4dfbccb5be2cc90ed11315feba3086c435a15b5b37caf92c1f"
+        }
+      }
+    },
+    "state.core_engine::rollback_pipeline": {
+      "signatures": {
+        "crates::patchbay-core::src::sync::rollback::LockedRollback": {
+          "file": "crates/patchbay-core/src/sync/rollback.rs",
+          "signature_hash": "48b93507ae9b0f0c6950a078f8c9051b4d249094ee1555354541425fbc358eb0"
+        },
+        "crates::patchbay-core::src::sync::rollback::RestoredRollback": {
+          "file": "crates/patchbay-core/src/sync/rollback.rs",
+          "signature_hash": "996750037efab535cb9dd8dfefba5c1ebae98040bf01e3aac06a9cab08625f95"
+        },
+        "crates::patchbay-core::src::sync::rollback::SafetyBackedUpRollback": {
+          "file": "crates/patchbay-core/src/sync/rollback.rs",
+          "signature_hash": "47c1f76753b81c8aa90fa8b2d9a14c1f19c1972103cf1dc3612087a6ea3a18d3"
+        },
+        "crates::patchbay-core::src::sync::rollback::VerifiedRollback": {
+          "file": "crates/patchbay-core/src/sync/rollback.rs",
+          "signature_hash": "8d885e7936a14a31c67c9b7ab05cce2d71e3eed9381ea9d7c25c506fc25a06a8"
+        }
+      }
+    },
+    "state.core_engine::sync_backups": {
+      "signatures": {
+        "crates::patchbay-core::src::sync::backup::DEFAULT_MAX_SYNC_BACKUPS": {
+          "file": "crates/patchbay-core/src/sync/backup.rs",
+          "signature_hash": "a96690471293b21c2da4cc42ad44fadb06cd863c250c9a84b5512aae6a276d83"
+        }
+      }
+    },
+    "state.core_engine::sync_manifest": {
+      "signatures": {
+        "crates::patchbay-core::src::sync::manifest::SyncManifest": {
+          "file": "crates/patchbay-core/src/sync/manifest.rs",
+          "signature_hash": "9c8d760494c4511f06489fb19d25a65da4add69dd70ed28360c176cc9248a571"
+        }
+      }
+    },
+    "operation.adapters::discover_workspace": {
+      "signatures": {
+        "crates::patchbay-adapters::src::discovery::discover_all_for_store": {
+          "file": "crates/patchbay-adapters/src/discovery/mod.rs",
+          "signature_hash": "546035c4a329f876dcb977948c494b2a416a1991c4ae2f15d21d2ffdb75c9ba3"
+        },
+        "crates::patchbay-adapters::src::render::inspect_workspace": {
+          "file": "crates/patchbay-adapters/src/render.rs",
+          "signature_hash": "9fb40a141686b708201a16411267d3216680eea932d1cfd6ae55eea535118b54"
+        }
+      },
+      "verifier_symbols": {
+        "crates::patchbay-adapters::tests::discovery_import_tests::symlink_torture_broken_chained_cyclic_and_nested_symlinks": {
+          "file": "crates/patchbay-adapters/tests/discovery_import_tests.rs",
+          "signature_hash": "08c599a720edad7bdcfb6c4fde70ddd2c59f6253d9ea41e4c0868583397dbc3b",
+          "body_hash": "909fb760ea88cadc77a779bff66ef936a5f597e47dd2d2be215b5bf3cb11a999"
+        },
+        "crates::patchbay-adapters::tests::render_sync_tests::inspect_workspace_and_targeted_skill_imports_work_consistently": {
+          "file": "crates/patchbay-adapters/tests/render_sync_tests.rs",
+          "signature_hash": "17fe3f71eddcce42c110e2ef65d53ec735e78895688fe9028b73a6d0dc895be6",
+          "body_hash": "bd453fd39f8b73494cc0fdec5683193115a8cbd53ff6e20c94043cab3db850ac"
+        }
+      }
+    },
+    "operation.adapters::import_discovered": {
+      "signatures": {
+        "crates::patchbay-adapters::src::import::batch::import_discovered": {
+          "file": "crates/patchbay-adapters/src/import/batch.rs",
+          "signature_hash": "7ce33976090ec6ab4397396daaaecde33a7a6bc1b57613a58d04d9d362dad39c"
+        },
+        "crates::patchbay-adapters::src::import::batch::import_skill_candidate": {
+          "file": "crates/patchbay-adapters/src/import/batch.rs",
+          "signature_hash": "b20fcf9a4cb41dcc9192855220c70352506c0001c64905d92839980d15fdbd43"
+        },
+        "crates::patchbay-adapters::src::import::batch::import_skill_groups": {
+          "file": "crates/patchbay-adapters/src/import/batch.rs",
+          "signature_hash": "233913d988e0fc9a71f8dff03caf01ef75d461f4ae878d982c9ab3c860b34a04"
+        }
+      },
+      "verifier_symbols": {
+        "crates::patchbay-adapters::tests::discovery_import_tests::broken_link_in_one_agent_does_not_enable_it_and_fail_policy_is_all_or_nothing": {
+          "file": "crates/patchbay-adapters/tests/discovery_import_tests.rs",
+          "signature_hash": "6aa5c092f28f11f1829b810e85bf32289268c1604283a726df1a74436d9e6a8e",
+          "body_hash": "a362175e926fb39abea004bad285bdd0a2e6a1099a4e7d5ccdcfafb4fa8ec63d"
+        },
+        "crates::patchbay-adapters::tests::discovery_import_tests::diverged_conflicts_skip_on_batch_and_resolve_via_explicit_slug_override": {
+          "file": "crates/patchbay-adapters/tests/discovery_import_tests.rs",
+          "signature_hash": "3a7e303ee79da13e788f321ce9a947c609db61aed0c3ff0d3cdea33972845239",
+          "body_hash": "44f0583a629436bcfa9bfe7b90ebe58108ac59286b3feb54c49bffc39a04da04"
+        }
+      }
+    },
+    "operation.adapters::plan_store_sync": {
+      "signatures": {
+        "crates::patchbay-adapters::src::render::MANAGED_PROMPT_FILE_PREFIX": {
+          "file": "crates/patchbay-adapters/src/render.rs",
+          "signature_hash": "d5982b11ac855a6c8efd5eb268491707052175c483e22a22acb3acbb1d43fedb"
+        },
+        "crates::patchbay-adapters::src::render::plan_sync_for_store": {
+          "file": "crates/patchbay-adapters/src/render.rs",
+          "signature_hash": "f5bac919cf62320320fac2110f20eca4c0df1b4bf6faff5a149b5144ed8d961d"
+        }
+      },
+      "verifier_symbols": {
+        "crates::patchbay-adapters::tests::render_sync_tests::disabling_copy_strategy_skill_removes_copied_dir_and_warns_on_symlinked_parent": {
+          "file": "crates/patchbay-adapters/tests/render_sync_tests.rs",
+          "signature_hash": "0d409784f3e81dfc973a321eb8bd652334849c0b84382b4115543152f1a1eff6",
+          "body_hash": "46cbc088bd96053951f7ff044abeab8fdb0c73764874259de406cae5245eb4aa"
+        },
+        "crates::patchbay-adapters::tests::render_sync_tests::end_to_end_sync_and_rollback_across_all_three_agents_preserves_unmanaged_symlinks": {
+          "file": "crates/patchbay-adapters/tests/render_sync_tests.rs",
+          "signature_hash": "70ca0c8d2e3f5bc4c36212192bfcb92a73c6933ff02648f61edacd3c0b795b37",
+          "body_hash": "1be81a3d54dd8bbb91f830f13364ee0413bc775d58aa043662cf201e0b1c964c"
+        }
+      }
+    },
+    "operation.app_ui::poll_and_dispatch": {
+      "signatures": {
+        "crates::patchbay-app::src::state::State::drain_worker": {
+          "file": "crates/patchbay-app/src/state/mod.rs",
+          "signature_hash": "c448325f200e06f407dd8513f404433c5b84e08db07d139ec23acc947d7ea855"
+        },
+        "crates::patchbay-app::src::state::poll": {
+          "file": "crates/patchbay-app/src/state/mod.rs",
+          "signature_hash": "cfa4844d779f1c8cc1b934921ad0683b5c5e058920ae82937e520e82690b8855"
+        },
+        "crates::patchbay-app::src::state::setup": {
+          "file": "crates/patchbay-app/src/state/mod.rs",
+          "signature_hash": "43a6c39febbd8d025b97541ab9e65a42501cd244bb1423e0a8c7b4176bb91af4"
+        }
+      },
+      "verifier_symbols": {
+        "crates::patchbay-app::src::tests::worker_tests::disconnected_worker_clears_busy_and_reports_error": {
+          "file": "crates/patchbay-app/src/tests/worker_tests.rs",
+          "signature_hash": "60cfbb5603f9c79c832fe0034099d02a3e7b6b25dc79759d37eae5dc1c23937d",
+          "body_hash": "94b05101d156de5609e61e9086741f5996c4cc590a63f0a73f7e1eeff741bf0b"
+        },
+        "crates::patchbay-app::src::tests::worker_tests::startup_failed_connection_never_queues_outbox_commands": {
+          "file": "crates/patchbay-app/src/tests/worker_tests.rs",
+          "signature_hash": "4fb4f16f75edcf26cdd12092cdacbeb21664c13b60d74d3ae92e4613f4e32bda",
+          "body_hash": "379c8988403bf819b626f105d8952fd96911be6a1e285fe302066bc6dbb013a7"
+        }
+      }
+    },
+    "operation.app_ui::render_view": {
+      "signatures": {
+        "crates::patchbay-app::src::ui::view": {
+          "file": "crates/patchbay-app/src/ui/mod.rs",
+          "signature_hash": "9ff13b2a8a7d07d112f217234b572258c4f836c1cb4e88e9124d7f6bee2a964f"
+        }
+      },
+      "verifier_symbols": {
+        "crates::patchbay-app::src::tests::prompts_ui_tests::prompts_create_edit_reorder_toggle_and_delete": {
+          "file": "crates/patchbay-app/src/tests/prompts_ui_tests.rs",
+          "signature_hash": "0f15342170528ffa9149ddeb3125e549bb398809c716e6f0484b02cb1baab937",
+          "body_hash": "0d2b733913dac258223e3f4638dcb6d7bec8aaf8c2fa46d9120039a386173a0c"
+        },
+        "crates::patchbay-app::src::tests::review_ui_tests::review_apply_and_rollback_end_to_end_with_worker": {
+          "file": "crates/patchbay-app/src/tests/review_ui_tests.rs",
+          "signature_hash": "f3984c8f973551e208340602871f3eed0bbf90a212ff9d81020d7024d43dd9cd",
+          "body_hash": "73944670af9dba1848e355bad76abc7a3a375ecc5cf9a9c43f7b05a6001cd4cb"
+        },
+        "crates::patchbay-app::src::tests::skills_ui_tests::sidebar_navigates_between_views": {
+          "file": "crates/patchbay-app/src/tests/skills_ui_tests.rs",
+          "signature_hash": "e6afb7c89adf174b0f2e7d2e4a3175ff43d28fdbab493179659db247d93b3516",
+          "body_hash": "132c17a141811e3b107b0acdc4fe93b71ca48ff6ec53b968f901960ec9038821"
+        }
+      }
+    },
+    "operation.app_worker::apply_staged_sync": {
+      "signatures": {
+        "crates::patchbay-app::src::worker::engine::Engine::apply": {
+          "file": "crates/patchbay-app/src/worker/engine.rs",
+          "signature_hash": "a676b1ea40386c53649d0856702699455917dd673b3e93cf6e67211055c92ba8"
+        }
+      },
+      "verifier_symbols": {
+        "crates::patchbay-app::src::tests::worker_tests::apply_rejects_stale_plan_when_disk_changes_and_rescan_clears_approvals": {
+          "file": "crates/patchbay-app/src/tests/worker_tests.rs",
+          "signature_hash": "1205a8fcfef8faaea20fbfcee2600efd93f7f1a605a8d6a1b052a674ef1ef3d3",
+          "body_hash": "d5016b29e690cc189f49ce22507236b5dfb6b1c40a13d464e477e72bffd86d46"
+        },
+        "crates::patchbay-app::src::tests::worker_tests::unmanaged_target_conflict_can_be_approved": {
+          "file": "crates/patchbay-app/src/tests/worker_tests.rs",
+          "signature_hash": "a689f2ae603bfc86a7bb500bcadc259ac24e1e499f0f0c0481c07c6a0a7bd863",
+          "body_hash": "72dd84dd1d60dd2b7fa52e069bc0b7bdbec192b0ad16c028bae01cf1320b78cd"
+        }
+      }
+    },
+    "operation.app_worker::render_live_preview": {
+      "signatures": {
+        "crates::patchbay-app::src::snapshot::preview::render_live_kiro_files": {
+          "file": "crates/patchbay-app/src/snapshot/preview.rs",
+          "signature_hash": "3e18f1b4c8fa7f7d8b8be411cd6349fde29e658d4ae94cee5167fedaaa825879"
+        },
+        "crates::patchbay-app::src::snapshot::preview::render_live_single_file": {
+          "file": "crates/patchbay-app/src/snapshot/preview.rs",
+          "signature_hash": "54012e2772a1294df883fdb07ab7e8cf7be573a1537ee03cafa6bd84e1596153"
+        }
+      },
+      "verifier_symbols": {
+        "crates::patchbay-app::src::tests::prompts_ui_tests::prompts_live_preview_per_agent_and_24kb_warning": {
+          "file": "crates/patchbay-app/src/tests/prompts_ui_tests.rs",
+          "signature_hash": "024b399c9537ccbb3ceea24cc3ad95bd0ed93fa4a212f1a2218b77030aa8ba09",
+          "body_hash": "b5b02fd384d46ec7269ebccb94c1564bbe49ee7514f00776e0f28f331db95af8"
+        }
+      }
+    },
+    "operation.app_worker::run_command": {
+      "signatures": {
+        "crates::patchbay-app::src::worker::Worker::spawn": {
+          "file": "crates/patchbay-app/src/worker/mod.rs",
+          "signature_hash": "886d807ed1dfda48679cf4e081179fd35373a9aaeaf05d0b258593a18e426eff"
+        }
+      },
+      "verifier_symbols": {
+        "crates::patchbay-app::src::tests::worker_tests::errors_are_reported_without_losing_the_snapshot": {
+          "file": "crates/patchbay-app/src/tests/worker_tests.rs",
+          "signature_hash": "bf7dce2b2e729d91637c4ae249f4ada0c0993b39789f1f7578092d8e4a2aed99",
+          "body_hash": "242b56604993dacd9cf1ffb3f9c9682fee24fc22a4569b99f2dd8424280d8f90"
+        },
+        "crates::patchbay-app::src::tests::worker_tests::scan_toggle_import_apply_and_rollback": {
+          "file": "crates/patchbay-app/src/tests/worker_tests.rs",
+          "signature_hash": "7fbcbb6c4792fd15684052efdfb43c62bd41a3b0ae731a4d1073b5c41c32b901",
+          "body_hash": "b7e6975914c097a31908cbad9f3843ac2e8536f9f1bac92eea84bc19e9bf0f4f"
+        }
+      }
+    },
+    "operation.cli::dispatch_mutating": {
+      "signatures": {
+        "crates::patchbay-cli::src::commands::run_import": {
+          "file": "crates/patchbay-cli/src/commands.rs",
+          "signature_hash": "cc1822d772ff0f67be412d2e6b9c6d516b12ca40addbd748638118b39ac2ef78"
+        },
+        "crates::patchbay-cli::src::commands::run_rollback": {
+          "file": "crates/patchbay-cli/src/commands.rs",
+          "signature_hash": "a976cfca7fe587e027389b2e54a31f32ad39b308bce4a140357f8fa1303531fe"
+        },
+        "crates::patchbay-cli::src::commands::run_sync": {
+          "file": "crates/patchbay-cli/src/commands.rs",
+          "signature_hash": "da287a5c4b97277b4254adebf2c202971c8cb723fa91d56b05019e9460e4991c"
+        }
+      },
+      "verifier_symbols": {
+        "crates::patchbay-cli::tests::cli_e2e_tests::drift_blocks_sync_and_rollback_until_force": {
+          "file": "crates/patchbay-cli/tests/cli_e2e_tests.rs",
+          "signature_hash": "44cb254aff348a385de725b7b85748f1ebfa915847d140cb92d115a73a7b5158",
+          "body_hash": "8b4098799b8ff9d4fe22eeba505ac8e833d877b26aff3fa8c915fb149bb41589"
+        },
+        "crates::patchbay-cli::tests::cli_e2e_tests::end_to_end_discover_import_status_diff_sync_and_rollback": {
+          "file": "crates/patchbay-cli/tests/cli_e2e_tests.rs",
+          "signature_hash": "d9433f7200c6cf048fcebec3b3dff304e531e7a527f983c3e792f6311fe83a09",
+          "body_hash": "ace77a44f842f5f3b5ec9f845830139e73dd4f9c31ee3e79fbd2a07e4a782e01"
+        },
+        "crates::patchbay-cli::tests::cli_e2e_tests::invalid_usage_and_missing_snapshots_return_clean_exit_codes": {
+          "file": "crates/patchbay-cli/tests/cli_e2e_tests.rs",
+          "signature_hash": "f391a5839d3480c98c43cd40d07f94abaa3a463c3e0813962d6667cb4d63150f",
+          "body_hash": "fa4aa01d1e1bdcc241367be0ff18055c3a802d0df1cb8c6e70c63d04cefb4646"
+        }
+      }
+    },
+    "operation.cli::dispatch_readonly": {
+      "signatures": {
+        "crates::patchbay-cli::src::commands::dispatch": {
+          "file": "crates/patchbay-cli/src/commands.rs",
+          "signature_hash": "5ee502cb3bf250bee0a3ec5c46560ad78dc26241ec7a765c4ff9dd44b2ad3628"
+        },
+        "crates::patchbay-cli::src::commands::run_diff": {
+          "file": "crates/patchbay-cli/src/commands.rs",
+          "signature_hash": "e1b3f3d2886d289aa6790be4df1d1726467714e3f0cd9feb75f24e20ef4202b9"
+        },
+        "crates::patchbay-cli::src::commands::run_discover": {
+          "file": "crates/patchbay-cli/src/commands.rs",
+          "signature_hash": "0d7614b704cea0348411b8ccd2323b9c25e71e4704ed9b31bd5471395d12d889"
+        },
+        "crates::patchbay-cli::src::commands::run_status": {
+          "file": "crates/patchbay-cli/src/commands.rs",
+          "signature_hash": "518d3119b055666e5843975f41e40784b033690d0d6aeb164ae1e340fb20981d"
+        }
+      },
+      "verifier_symbols": {
+        "crates::patchbay-cli::tests::cli_e2e_tests::agent_filter_scopes_status_diff_and_sync": {
+          "file": "crates/patchbay-cli/tests/cli_e2e_tests.rs",
+          "signature_hash": "359fdc92497ccffa5a318bbc53399e08ac4beba13384ebf833e4286b6397c66d",
+          "body_hash": "e11937ef5f98f1b3ecf8c8b89e1cdfb8f150a1d63fa2567d3ac9290200513dea"
+        },
+        "crates::patchbay-cli::tests::cli_e2e_tests::read_only_commands_never_create_store_when_uninitialized": {
+          "file": "crates/patchbay-cli/tests/cli_e2e_tests.rs",
+          "signature_hash": "78bc67101f8f9454d8a7932360fc4c35b6898e8fde53048f2a14021f60f47e53",
+          "body_hash": "ecde7121252da629394e3a0fa2d7b3b5c5bf514fbfece7bce948f271e72ccf44"
+        }
+      }
+    },
+    "operation.core_engine::apply_sync": {
+      "signatures": {
+        "crates::patchbay-core::src::store::PatchbayStore::apply_sync_plan": {
+          "file": "crates/patchbay-core/src/store/mod.rs",
+          "signature_hash": "0657718c4dee5fcce3a6c7602acece3efb7136c452e2e55e81beedc8aa7ad9cb"
+        },
+        "crates::patchbay-core::src::sync::apply::BackedUpApply::execute_ops": {
+          "file": "crates/patchbay-core/src/sync/apply.rs",
+          "signature_hash": "ff281d4c160e4fc431e95780b9429182c3683108658f48b165deed6eaaaf8c70"
+        }
+      },
+      "verifier_symbols": {
+        "crates::patchbay-core::tests::sync_tests::backup_retention_prunes_oldest_snapshots": {
+          "file": "crates/patchbay-core/tests/sync_tests.rs",
+          "signature_hash": "e7524672051d2352d992dc88ee52b2000c47689d579665999c5ddafc6a77dd8f",
+          "body_hash": "0ead543de6115c213fcd3d66be5208d593900933d8c7f106ca74f29e3e19ae09"
+        },
+        "crates::patchbay-core::tests::sync_tests::mid_apply_failure_automatically_rolls_back_earlier_ops": {
+          "file": "crates/patchbay-core/tests/sync_tests.rs",
+          "signature_hash": "200fddf4187beee438c7ee48698f6039c8ab53191a9540357fb5ffca8918d544",
+          "body_hash": "d39741e1bf7cb5597e24447e30da28d755b5bc17c7039189a8cd2eb4a05d156b"
+        },
+        "crates::patchbay-core::tests::sync_tests::toctou_precondition_blocks_when_disk_changes_after_planning": {
+          "file": "crates/patchbay-core/tests/sync_tests.rs",
+          "signature_hash": "ec4bc0c06ba1fa3c67e58c8ab1a9e7dfab8f46aaf0ab25f2dd231bc7ed03dd10",
+          "body_hash": "cf7a4fcecbb1289359421cab8b1b36f86b0727bff56571c4905310d80f945dbb"
+        }
+      }
+    },
+    "operation.core_engine::load_snapshot": {
+      "signatures": {
+        "crates::patchbay-core::src::store::PatchbayStore::load_manifest": {
+          "file": "crates/patchbay-core/src/store/mod.rs",
+          "signature_hash": "5535847b50cddb21ed812378b6d87279d57f6350cfacbb88ea400cf775ec0c2b"
+        },
+        "crates::patchbay-core::src::store::snapshot::PatchbayStore::snapshot": {
+          "file": "crates/patchbay-core/src/store/snapshot.rs",
+          "signature_hash": "cfc229c74bfc8f6d2ebf9e2e30458a055ff655305ff0b55db3b2fdfd16cddd8e"
+        }
+      },
+      "verifier_symbols": {
+        "crates::patchbay-core::tests::store_tests::pre_init_reads_create_nothing_and_init_is_idempotent": {
+          "file": "crates/patchbay-core/tests/store_tests.rs",
+          "signature_hash": "d0b62c2524673d3f4d93d196c08f7faf66294952fa65fa181bd36e691017e128",
+          "body_hash": "a8e77f59d22cc0803b5453d3d0b5ab0ce001abd069af297432249beae5a043dd"
+        },
+        "crates::patchbay-core::tests::store_tests::snapshot_surfaces_non_fatal_diagnostics_alongside_healthy_resources": {
+          "file": "crates/patchbay-core/tests/store_tests.rs",
+          "signature_hash": "d2959e4262212ae7acc55f0ef6e85708e79d0fdf890fd8584ba2af5ef05fbac0",
+          "body_hash": "c9f2a63d3e6627eebf6c4b59d32ed3490c3b5cbfff1a105242efaae25d903b49"
+        }
+      }
+    },
+    "operation.core_engine::mutate_store": {
+      "signatures": {
+        "crates::patchbay-core::src::store::atomic::atomic_write_bytes": {
+          "file": "crates/patchbay-core/src/store/atomic.rs",
+          "signature_hash": "30dcca0bab44f9db5687d7a5aa91d7020341f4717e2da98df3f38a967f0d55a6"
+        },
+        "crates::patchbay-core::src::store::atomic::copy_tree_safe": {
+          "file": "crates/patchbay-core/src/store/atomic.rs",
+          "signature_hash": "c071ce8b0076382e3df49332ecb8450247c9770e6a26892a895118bc13648ff1"
+        },
+        "crates::patchbay-core::src::store::prompts::PatchbayStore::save_prompt": {
+          "file": "crates/patchbay-core/src/store/prompts.rs",
+          "signature_hash": "6f48e6902bf325e69f7f510662e25c4458823bdef15535e01c758eb449704142"
+        },
+        "crates::patchbay-core::src::store::skills::PatchbayStore::create_skill_from_dir": {
+          "file": "crates/patchbay-core/src/store/skills.rs",
+          "signature_hash": "c7288a69f35b71069ddbb5d617f55bdaf939cfac4a5be4308e16564eaea11789"
+        }
+      },
+      "verifier_symbols": {
+        "crates::patchbay-core::tests::store_tests::concurrent_mutations_and_snapshots_under_advisory_lock": {
+          "file": "crates/patchbay-core/tests/store_tests.rs",
+          "signature_hash": "9194b6159aeec6427b1c0bf8d073b1f570e81bb55d036d91471896cd2a126016",
+          "body_hash": "e35398558508bb2d51bbfa2ca9c2d77f198168e7c2d399682ae945678c9682b7"
+        },
+        "crates::patchbay-core::tests::store_tests::prompt_crud_ordering_ties_reorder_and_overflow": {
+          "file": "crates/patchbay-core/tests/store_tests.rs",
+          "signature_hash": "707eaa80c0d9c00bf47cd70b9d92ed2db91cb01ed94d54fcf61c629d3c024530",
+          "body_hash": "686215044503a866731152e2d1bca2ab1f764f22668ca05d79ab77c38daf5432"
+        },
+        "crates::patchbay-core::tests::store_tests::skill_crud_supporting_files_replace_and_verbatim_preservation": {
+          "file": "crates/patchbay-core/tests/store_tests.rs",
+          "signature_hash": "f5745286de10c6c7baf4ec768637f54c6b62ad1ddba68011e050026e583c99df",
+          "body_hash": "719eba4f6407d39e50b9d5e9c913f980190cc7e4fe0127110c789519196573ed"
+        }
+      }
+    },
+    "operation.core_engine::plan_sync": {
+      "signatures": {
+        "crates::patchbay-core::src::sync::planner::plan_sync": {
+          "file": "crates/patchbay-core/src/sync/planner.rs",
+          "signature_hash": "2f00794ea5bd2e421218a53b0d7cd0eac6179097f9912be94b2cf66f915fc730"
+        }
+      },
+      "verifier_symbols": {
+        "crates::patchbay-core::tests::sync_tests::managed_drift_blocks_unless_allow_drift_is_enabled": {
+          "file": "crates/patchbay-core/tests/sync_tests.rs",
+          "signature_hash": "38baeb84754bf1d6348fd089da1de4a2568e7c23c7a0c5b88d3f289bd0a7bf44",
+          "body_hash": "552004852caa89a77404c0d43a3029b6a43e5feab388e5238e9f5cae0d549bfe"
+        },
+        "crates::patchbay-core::tests::sync_tests::unified_diff_preview_covers_create_update_and_remove": {
+          "file": "crates/patchbay-core/tests/sync_tests.rs",
+          "signature_hash": "d9118534c55ce3075c6e79f13a4ff26b04b5c41baa1417849766d30416ea0aab",
+          "body_hash": "7016f6fedd3a7e66bd58f6ebfa1e79792398f8749bb4efd65fec392e10361ec9"
+        }
+      }
+    },
+    "operation.core_engine::rollback_sync": {
+      "signatures": {
+        "crates::patchbay-core::src::store::PatchbayStore::rollback_sync": {
+          "file": "crates/patchbay-core/src/store/mod.rs",
+          "signature_hash": "544b9ddb8d16a95ceda4962e3b73cd576030b58f4eff5dfac784072a13d689a7"
+        },
+        "crates::patchbay-core::src::sync::rollback::SafetyBackedUpRollback::restore_targets": {
+          "file": "crates/patchbay-core/src/sync/rollback.rs",
+          "signature_hash": "88a1ae8dfa5f9bd15a3c2592fd200b8b84ae8262cf0f3987cbc99ef280ac794c"
+        }
+      },
+      "verifier_symbols": {
+        "crates::patchbay-core::tests::sync_tests::rollback_blocks_on_post_sync_drift_unless_forced_and_creates_safety_snapshot": {
+          "file": "crates/patchbay-core/tests/sync_tests.rs",
+          "signature_hash": "ac84cfb9d2604bf3eacd9c340028dcd7be94078ee1d2974dcaa1d0ebed10868a",
+          "body_hash": "0adf7cc3d0b6795de4a6e2252ddba8da33dd4e23829c90f88f889a6febbe6963"
+        },
+        "crates::patchbay-core::tests::sync_tests::rollback_latest_when_no_backups_returns_no_sync_backups": {
+          "file": "crates/patchbay-core/tests/sync_tests.rs",
+          "signature_hash": "8ab38bb1c2d836455aba8610f4a0e124d0be039f9b78c088baf62036a85ad472",
+          "body_hash": "6df27714fedb739dd6fa779b84bce3b205685bc3d5fcae3dd06dabeaa45151ef"
+        },
+        "crates::patchbay-core::tests::sync_tests::rollback_of_older_snapshot_preserves_manifest_entries_from_later_syncs": {
+          "file": "crates/patchbay-core/tests/sync_tests.rs",
+          "signature_hash": "3c97de134bfbbdae236d820acd79d3cb40c383ae280d0ae1440886d75af13b50",
+          "body_hash": "32e29b5ac8fc72c2da70007faf9430aef24f28e378321f16172a1d5564193d05"
+        }
+      }
+    },
+    "operation.core_model::parse_markdown": {
+      "signatures": {
+        "crates::patchbay-core::src::prompt::parse_prompt_md": {
+          "file": "crates/patchbay-core/src/prompt.rs",
+          "signature_hash": "aba6fd67e48350130391c7ff9d88c71166c0a6c4427bbce0576905fbc9332e2b"
+        },
+        "crates::patchbay-core::src::prompt::render_prompt_with_passthrough_frontmatter": {
+          "file": "crates/patchbay-core/src/prompt.rs",
+          "signature_hash": "699e95c5b474044e0db880dc9b6c85f4c93fab9cafb51cf980ace3216c22bd83"
+        },
+        "crates::patchbay-core::src::skill::parse_skill_md": {
+          "file": "crates/patchbay-core/src/skill.rs",
+          "signature_hash": "204aae8dc57028df77315ac1d25e4f64bde63fed957f3a08601c5ecc9468f440"
+        }
+      },
+      "verifier_symbols": {
+        "crates::patchbay-core::tests::store_tests::frontmatter_edge_cases_and_skill_parsing": {
+          "file": "crates/patchbay-core/tests/store_tests.rs",
+          "signature_hash": "550a4df1ca075c94df13e9c318828ed9b5929896c113cfb1d486eb9056097ff0",
+          "body_hash": "f88d57abb5a55d71a0c94e64aef2b50d4a2e433b73aed122de7842dd4c578897"
+        },
+        "crates::patchbay-core::tests::store_tests::prompt_parsing_title_precedence_and_extras": {
+          "file": "crates/patchbay-core/tests/store_tests.rs",
+          "signature_hash": "9c1516085a9435350c071272cf18da80e9837a115c207ca6dae3d484aafca215",
+          "body_hash": "90c4117b18c70863e79364847a1bb12ffec32fd1c9d7675a31f8257c37d3c7ff"
+        }
+      }
+    },
+    "operation.core_model::resolve_paths": {
+      "signatures": {
+        "crates::patchbay-core::src::paths::PathContext": {
+          "file": "crates/patchbay-core/src/paths.rs",
+          "signature_hash": "e9ea2c9be2d7a2f2c830445b368f9b5c257f92130aebf90a1dd065fc9100ab19"
+        },
+        "crates::patchbay-core::src::paths::StoreLayout::scope_layout": {
+          "file": "crates/patchbay-core/src/paths.rs",
+          "signature_hash": "41abda9988c10995e1443c8c31a56a5377b909907ff06f5fc7672554ce5e99c8"
+        }
+      },
+      "verifier_symbols": {
+        "crates::patchbay-core::tests::store_tests::path_context_and_project_normalization": {
+          "file": "crates/patchbay-core/tests/store_tests.rs",
+          "signature_hash": "f99ae69db9ccd53d9194c163a2ebd9dfe06587e84830df7d394e46e86e4c7c57",
+          "body_hash": "7e790c4c7b6300fb1bc81e4dfc31dc7f66a34830a9bec30cf359c624215a8e50"
+        }
+      }
+    },
+    "operation.core_model::validate_slug": {
+      "signatures": {
+        "crates::patchbay-core::src::slug::Slug::new": {
+          "file": "crates/patchbay-core/src/slug.rs",
+          "signature_hash": "f910b0ecc2bd6839129af9b77f1c4c4887b30f2f6cea13d80fb0b354d04d3351"
+        },
+        "crates::patchbay-core::src::slug::normalize_slug": {
+          "file": "crates/patchbay-core/src/slug.rs",
+          "signature_hash": "d8daca0131319794df47aadf903a8b547ec4ddbdbd30da61175eb52858c3ee13"
+        }
+      },
+      "verifier_symbols": {
+        "crates::patchbay-core::tests::store_tests::slug_validation_accepts_and_rejects_expected_values": {
+          "file": "crates/patchbay-core/tests/store_tests.rs",
+          "signature_hash": "980cea83586ec82155f71d5d2f9ab621a2cd26b2d0a35c300d8efb2c436b9e54",
+          "body_hash": "39e35b52ccf8e282ae2e03a78931d86629630bc04e87f48d82f38fa339bdde75"
+        }
+      }
+    },
+    "operation.lint::lint_workspace": {
+      "signatures": {
+        "crates::patchbay-lint::src::lib::lint_source": {
+          "file": "crates/patchbay-lint/src/lib.rs",
+          "signature_hash": "67975574a35e552e67e77c12b7ead445d6e1933c54d8ab4b286d5c63bb605e96"
+        },
+        "crates::patchbay-lint::src::lib::lint_workspace": {
+          "file": "crates/patchbay-lint/src/lib.rs",
+          "signature_hash": "5252b84945f72f8689d12af731b99bb8c8ec529ac010c74bf793ede01eb7a0e7"
+        }
+      },
+      "verifier_symbols": {
+        "crates::patchbay-lint::src::lib::tests::catches_confirm_option_and_inflight_activity_split": {
+          "file": "crates/patchbay-lint/src/lib.rs",
+          "signature_hash": "a08807e86c8d533548b38cb0c049091e8a8bc44da0c7d7b5d5080655046294ef",
+          "body_hash": "1e7c127916c9bbc4762856866118284d65b13b62fa5a690d870508dfc4679946"
+        },
+        "crates::patchbay-lint::src::lib::tests::catches_parallel_optional_state": {
+          "file": "crates/patchbay-lint/src/lib.rs",
+          "signature_hash": "e3a287ee104f9957d991180237fa0dd4b47c156528c41a37fb536755bbb3bd1b",
+          "body_hash": "01cb20c0583a913d2ac7dfafdb9ad1362b985713ac3d5a99d469c541d0f14b23"
+        },
+        "crates::patchbay-lint::tests::workspace_lint::workspace_has_no_implicit_state_machines": {
+          "file": "crates/patchbay-lint/tests/workspace_lint.rs",
+          "signature_hash": "e1b33810754922fd3bd44bd8f7cf7b935f4370b28577f191a8b2d65b80c38b19",
+          "body_hash": "ed6126222d27a5a1a35faf57250ec262582ca2dfce39295abbd762b89d18f196"
+        }
+      }
+    }
+  }
+}
