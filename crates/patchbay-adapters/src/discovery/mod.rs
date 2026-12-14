@@ -9,7 +9,7 @@ use patchbay_core::{PatchbayStore, PathContext, Result as CoreResult, Scope, Slu
 use crate::adapters::{AgentAdapter, builtin_adapters};
 use crate::fs_inspect::ManagedTargetSet;
 
-pub(crate) use scan::{inspect_prompt_file, scan_prompts_dir, scan_skills_dir};
+pub(crate) use scan::{ScanCtx, inspect_prompt_file, scan_prompts_dir, scan_skills_dir};
 pub use types::{
     AgentDiscovery, DiscoveredPrompt, DiscoveredSkill, DiscoveryDiagnostic,
     DiscoveryDiagnosticKind, DiscoveryReport, DiscoverySource, GroupRelation, Importability,
@@ -42,8 +42,11 @@ pub fn discover_all_with_managed(
     managed: &ManagedTargetSet,
 ) -> DiscoveryReport {
     let shared_skills_dir = ctx.shared_skills_dir();
-    let (shared_skills, mut diagnostics) =
-        scan_skills_dir(&shared_skills_dir, DiscoverySource::SharedSkillsPool, ctx, managed);
+    let (shared_skills, mut diagnostics) = scan_skills_dir(
+        &shared_skills_dir,
+        DiscoverySource::SharedSkillsPool,
+        ScanCtx::new(ctx, managed),
+    );
 
     let mut agents: Vec<AgentDiscovery> = adapters
         .iter()

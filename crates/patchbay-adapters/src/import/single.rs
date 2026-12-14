@@ -1,16 +1,77 @@
 use std::collections::BTreeSet;
 use std::fs;
+use std::path::Path;
 
 use patchbay_core::{AgentId, OnConflict, PatchbayStore, ResourceKind, Slug, StoreError};
 
-use crate::discovery::{
-    DiscoveredPrompt, DiscoveredSkill, DiscoverySource, SkillGroup, SkillPresence,
-};
-use crate::fs_inspect::Ownership;
+use crate::discovery::{DiscoveredPrompt, DiscoveredSkill, DiscoveryDiagnostic, Importability};
 use crate::import::types::{
     ImportConflictPolicy, ImportEnablement, ImportError, ImportOptions, ImportOutcome,
     ImportSkipReason, ImportedItem, SkippedItem,
 };
+
+struct ImportSource<'a> {
+    kind: ResourceKind,
+    suggested_slug: Option<&'a Slug>,
+    discovered_path: &'a Path,
+    source_path: &'a Path,
+    importability: Importability,
+    diagnostics: &'a [DiscoveryDiagnostic],
+}
+
+enum ImportPrecheck {
+    Skip(SkippedItem),
+    Proceed { slug: Slug, already_exists: bool },
+}
+
+fn prepare_single_import(
+    store: &PatchbayStore,
+    source: &ImportSource<'_>,
+    slug_override: Option<Slug>,
+    options: &ImportOptions,
+) -> Result<ImportPrecheck, ImportError> {
+    let slug = slug_override
+        .or_else(|| source.suggested_slug.cloned())
+        .ok_or_else(|| ImportError::MissingSlug {
+            kind: source.kind,
+            path: source.discovered_path.to_path_buf(),
+        })?;
+
+    if source.importability == Importability::Blocked {
+        let reason = summarize_diagnostics(source.diagnostics.iter().map(|d| d.message.as_str()));
+        return Err(ImportError::NotImportable {
+            kind: source.kind,
+            path: source.discovered_path.to_path_buf(),
+            reason,
+        });
+    }
+
+    let already_exists = store.contains(&options.scope, source.kind, &slug)?;
+    if already_exists {
+        match options.on_conflict {
+            ImportConflictPolicy::Skip => {
+                return Ok(ImportPrecheck::Skip(SkippedItem {
+                    kind: source.kind,
+                    slug: Some(slug),
+                    source_path: source.source_path.to_path_buf(),
+                    reason: ImportSkipReason::AlreadyInStore,
+                }));
+            }
+            ImportConflictPolicy::Fail => {
+                return Err(ImportError::AlreadyExists {
+                    kind: source.kind,
+                    slug,
+                });
+            }
+            ImportConflictPolicy::Replace => {}
+        }
+    }
+
+    Ok(ImportPrecheck::Proceed {
+        slug,
+        already_exists,
+    })
+}
 
 /// Imports a single [`DiscoveredSkill`] into `store` without modifying or deleting the source.
 ///
@@ -23,50 +84,27 @@ pub fn import_skill(
     enable_for: &[AgentId],
     options: &ImportOptions,
 ) -> Result<ImportOutcome, ImportError> {
-    let slug = slug_override
-        .or_else(|| discovered.suggested_slug.clone())
-        .ok_or_else(|| ImportError::MissingSlug {
-            kind: ResourceKind::Skill,
-            path: discovered.path.clone(),
-        })?;
-
-    if !discovered.is_importable() {
-        let reason =
-            summarize_diagnostics(discovered.diagnostics.iter().map(|d| d.message.as_str()));
-        return Err(ImportError::NotImportable {
-            kind: ResourceKind::Skill,
-            path: discovered.path.clone(),
-            reason,
-        });
-    }
-
     let source_dir = discovered
         .canonical_dir
         .as_deref()
         .unwrap_or(&discovered.path);
+    let source = ImportSource {
+        kind: ResourceKind::Skill,
+        suggested_slug: discovered.suggested_slug.as_ref(),
+        discovered_path: &discovered.path,
+        source_path: source_dir,
+        importability: discovered.importability(),
+        diagnostics: &discovered.diagnostics,
+    };
 
-    let scope_layout = store.layout().scope_layout(&options.scope)?;
-    let already_exists = scope_layout.skill_dir(&slug).exists();
-
-    if already_exists {
-        match options.on_conflict {
-            ImportConflictPolicy::Skip => {
-                return Ok(ImportOutcome::Skipped(SkippedItem {
-                    kind: ResourceKind::Skill,
-                    slug: Some(slug),
-                    source_path: source_dir.to_path_buf(),
-                    reason: ImportSkipReason::AlreadyInStore,
-                }));
-            }
-            ImportConflictPolicy::Fail => {
-                return Err(ImportError::AlreadyExists {
-                    kind: ResourceKind::Skill,
-                    slug,
-                });
-            }
-            ImportConflictPolicy::Replace => {}
-        }
-    }
+    let (slug, already_exists) = match prepare_single_import(store, &source, slug_override, options)?
+    {
+        ImportPrecheck::Skip(item) => return Ok(ImportOutcome::Skipped(item)),
+        ImportPrecheck::Proceed {
+            slug,
+            already_exists,
+        } => (slug, already_exists),
+    };
 
     let store_conflict = match options.on_conflict {
         ImportConflictPolicy::Replace => OnConflict::Replace,
@@ -102,50 +140,27 @@ pub fn import_prompt(
     enable_for: &[AgentId],
     options: &ImportOptions,
 ) -> Result<ImportOutcome, ImportError> {
-    let slug = slug_override
-        .or_else(|| discovered.suggested_slug.clone())
-        .ok_or_else(|| ImportError::MissingSlug {
-            kind: ResourceKind::Prompt,
-            path: discovered.path.clone(),
-        })?;
-
-    if !discovered.is_importable() {
-        let reason =
-            summarize_diagnostics(discovered.diagnostics.iter().map(|d| d.message.as_str()));
-        return Err(ImportError::NotImportable {
-            kind: ResourceKind::Prompt,
-            path: discovered.path.clone(),
-            reason,
-        });
-    }
-
     let source_path = discovered
         .canonical_path
         .as_deref()
         .unwrap_or(&discovered.path);
+    let source = ImportSource {
+        kind: ResourceKind::Prompt,
+        suggested_slug: discovered.suggested_slug.as_ref(),
+        discovered_path: &discovered.path,
+        source_path,
+        importability: discovered.importability(),
+        diagnostics: &discovered.diagnostics,
+    };
 
-    let scope_layout = store.layout().scope_layout(&options.scope)?;
-    let already_exists = scope_layout.prompt_file(&slug).exists();
-
-    if already_exists {
-        match options.on_conflict {
-            ImportConflictPolicy::Skip => {
-                return Ok(ImportOutcome::Skipped(SkippedItem {
-                    kind: ResourceKind::Prompt,
-                    slug: Some(slug),
-                    source_path: source_path.to_path_buf(),
-                    reason: ImportSkipReason::AlreadyInStore,
-                }));
-            }
-            ImportConflictPolicy::Fail => {
-                return Err(ImportError::AlreadyExists {
-                    kind: ResourceKind::Prompt,
-                    slug,
-                });
-            }
-            ImportConflictPolicy::Replace => {}
-        }
-    }
+    let (slug, already_exists) = match prepare_single_import(store, &source, slug_override, options)?
+    {
+        ImportPrecheck::Skip(item) => return Ok(ImportOutcome::Skipped(item)),
+        ImportPrecheck::Proceed {
+            slug,
+            already_exists,
+        } => (slug, already_exists),
+    };
 
     let raw_markdown = fs::read_to_string(source_path).map_err(|source| ImportError::Io {
         path: source_path.to_path_buf(),
@@ -171,66 +186,13 @@ pub fn import_prompt(
     }))
 }
 
-/// Returns true if an unmanaged discovered skill entry is eligible for import under the given policy.
-pub fn is_skill_entry_eligible(entry: &DiscoveredSkill, include_external_symlinks: bool) -> bool {
-    entry.ownership == Ownership::Unmanaged
-        && entry.importability().allows_import(include_external_symlinks)
-}
-
-/// Picks the preferred unmanaged skill entry to import from a group (preferring `~/.agents/skills/`).
-pub fn pick_preferred_skill_entry(
-    entries: &[DiscoveredSkill],
-    include_external_symlinks: bool,
-) -> Option<&DiscoveredSkill> {
-    // Prefer the canonical shared-pool entry if present, otherwise any direct/eligible entry.
-    entries
-        .iter()
-        .find(|e| {
-            e.source == DiscoverySource::SharedSkillsPool
-                && is_skill_entry_eligible(e, include_external_symlinks)
-        })
-        .or_else(|| {
-            entries
-                .iter()
-                .find(|e| is_skill_entry_eligible(e, include_external_symlinks))
-        })
-}
-
-/// Computes the agents that should be auto-enabled when importing `entry` from `group`.
-///
-/// When `match_content_hash` is true (e.g. choosing one copy of a diverged group), only agents
-/// holding a matching content hash are enabled.
-pub fn enable_agents_for_skill_entry(
-    group: &SkillGroup,
-    entry: &DiscoveredSkill,
-    include_external_symlinks: bool,
-    match_content_hash: bool,
-) -> Vec<AgentId> {
-    group
-        .entries
-        .iter()
-        .filter(|e| {
-            e.presence == SkillPresence::Explicit
-                && e.importability().allows_import(include_external_symlinks)
-                && (!match_content_hash || e.content_hash == entry.content_hash)
-        })
-        .filter_map(|e| match e.source {
-            DiscoverySource::Agent(agent) => Some(agent),
-            DiscoverySource::SharedSkillsPool => None,
-        })
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect()
-}
-
 pub(super) fn pick_preferred_prompt_entry(
     entries: &[DiscoveredPrompt],
     include_external_symlinks: bool,
 ) -> Option<&DiscoveredPrompt> {
-    entries.iter().find(|e| {
-        e.ownership == Ownership::Unmanaged
-            && e.importability().allows_import(include_external_symlinks)
-    })
+    entries
+        .iter()
+        .find(|e| e.is_eligible_for_import(include_external_symlinks))
 }
 
 pub(super) fn is_per_item_error(err: &ImportError) -> bool {

@@ -1,8 +1,10 @@
+use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::symlink;
 
 use patchbay_adapters::{
-    Ownership, discover_all_for_store, plan_sync_for_store,
+    ImportError, ImportOptions, ImportOutcome, Ownership, discover_all_for_store,
+    import_skill_candidate, import_skill_groups, inspect_workspace, plan_sync_for_store,
 };
 use patchbay_core::{
     AgentId, PathContext, PatchbayStore, PlanOptions, RollbackOptions, Scope, Slug, SyncStrategy,
@@ -179,7 +181,7 @@ fn end_to_end_sync_and_rollback_across_all_three_agents_preserves_unmanaged_syml
 
     // Full rollback removes all 7 newly created targets while keeping the external symlink intact.
     let rb = store
-        .rollback_sync(&Scope::Global, &snap_id, &RollbackOptions::default())
+        .rollback_sync(&Scope::Global, Some(&snap_id), &RollbackOptions::default())
         .unwrap();
     assert_eq!(rb.removed_targets, 7);
     assert!(!oc_root.join("AGENTS.md").exists());
@@ -299,4 +301,83 @@ fn disabling_copy_strategy_skill_removes_copied_dir_and_warns_on_symlinked_paren
     let report = store.apply_sync_plan(&remove_plan).unwrap();
     assert_eq!(report.removed, 1);
     assert!(!copied_dir.exists());
+}
+
+#[test]
+fn inspect_workspace_and_targeted_skill_imports_work_consistently() {
+    let (_tmp, ctx, store) = setup_store();
+    let agy_skill = ctx.home_dir.join(".gemini/config/skills/diverged-skill");
+    let oc_skill = ctx.home_dir.join(".config/opencode/skills/diverged-skill");
+    let solo_skill = ctx.home_dir.join(".kiro/skills/solo-skill");
+    fs::create_dir_all(&agy_skill).unwrap();
+    fs::create_dir_all(&oc_skill).unwrap();
+    fs::create_dir_all(&solo_skill).unwrap();
+    fs::write(
+        agy_skill.join("SKILL.md"),
+        "---\nname: diverged-skill\ndescription: AG copy\n---\nAG body\n",
+    )
+    .unwrap();
+    fs::write(
+        oc_skill.join("SKILL.md"),
+        "---\nname: diverged-skill\ndescription: OC copy\n---\nOC body\n",
+    )
+    .unwrap();
+    fs::write(
+        solo_skill.join("SKILL.md"),
+        "---\nname: solo-skill\ndescription: Solo\n---\nSolo body\n",
+    )
+    .unwrap();
+
+    let ws = inspect_workspace(&store, &ctx, &Scope::Global, &PlanOptions::default()).unwrap();
+    assert!(ws.store_initialized);
+    assert!(ws.store.skills.is_empty());
+    assert!(ws.discovery.agent(AgentId::Antigravity).unwrap().installed);
+    assert!(ws.discovery.agent(AgentId::OpenCode).unwrap().installed);
+    assert!(ws.discovery.agent(AgentId::Kiro).unwrap().installed);
+    assert!(ws.plan.is_empty());
+    assert!(ws.backups.is_empty());
+
+    // Import only `solo-skill` via `import_skill_groups`.
+    let solo_slug = Slug::new("solo-skill").unwrap();
+    let batch = import_skill_groups(
+        &store,
+        &ws.discovery,
+        &BTreeSet::from([solo_slug.clone()]),
+        &ImportOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(batch.imported.len(), 1);
+    assert_eq!(batch.imported[0].slug, solo_slug);
+    assert_eq!(batch.imported[0].enabled_agents, BTreeSet::from([AgentId::Kiro]));
+
+    // Missing slug returns ImportError::NotFound.
+    let missing = Slug::new("does-not-exist").unwrap();
+    assert!(matches!(
+        import_skill_groups(
+            &store,
+            &ws.discovery,
+            &BTreeSet::from([missing]),
+            &ImportOptions::default()
+        ),
+        Err(ImportError::NotFound { .. })
+    ));
+
+    // Import OpenCode's copy of `diverged-skill` via `import_skill_candidate`:
+    // only OpenCode should be auto-enabled (not Antigravity, whose hash differs).
+    let div_slug = Slug::new("diverged-skill").unwrap();
+    let outcome = import_skill_candidate(
+        &store,
+        &ws.discovery,
+        &div_slug,
+        &oc_skill,
+        &ImportOptions::default(),
+    )
+    .unwrap();
+    match outcome {
+        ImportOutcome::Imported(item) => {
+            assert_eq!(item.slug, div_slug);
+            assert_eq!(item.enabled_agents, BTreeSet::from([AgentId::OpenCode]));
+        }
+        other => panic!("expected Imported, got {other:?}"),
+    }
 }

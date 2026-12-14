@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use patchbay_core::{AgentId, PathContext, Slug, normalize_slug};
 
 use crate::discovery::{
-    AgentDiscovery, DiscoveredPrompt, DiscoveryDiagnostic, inspect_prompt_file, scan_prompts_dir,
-    scan_skills_dir,
+    AgentDiscovery, DiscoveredPrompt, DiscoveryDiagnostic, ScanCtx, inspect_prompt_file,
+    scan_prompts_dir, scan_skills_dir,
 };
 use crate::fs_inspect::ManagedTargetSet;
 
@@ -41,6 +41,7 @@ pub trait AgentAdapter: Send + Sync {
         ctx: &PathContext,
         managed: &ManagedTargetSet,
     ) -> (Vec<DiscoveredPrompt>, Vec<DiscoveryDiagnostic>) {
+        let scan = ScanCtx::new(ctx, managed);
         match self.prompt_target(ctx) {
             PromptTarget::SingleFile { path, max_bytes } => {
                 let raw_name = path
@@ -59,15 +60,14 @@ pub trait AgentAdapter: Send + Sync {
                     raw_name,
                     default_slug,
                     max_bytes,
-                    ctx,
-                    managed,
+                    scan,
                 )
                 .into_iter()
                 .collect();
                 (prompts, Vec::new())
             }
             PromptTarget::Directory { dir } => {
-                scan_prompts_dir(&dir, self.id(), None, None, ctx, managed)
+                scan_prompts_dir(&dir, self.id(), None, None, scan)
             }
         }
     }
@@ -91,8 +91,7 @@ pub trait AgentAdapter: Send + Sync {
         let (skills, mut warnings) = scan_skills_dir(
             &skills_dir,
             crate::discovery::DiscoverySource::Agent(self.id()),
-            ctx,
-            managed,
+            ScanCtx::new(ctx, managed),
         );
         let (prompts, prompt_warnings) = self.discover_prompts(ctx, managed);
         warnings.extend(prompt_warnings);
@@ -148,6 +147,7 @@ impl AgentAdapter for AntigravityAdapter {
     ) -> (Vec<DiscoveredPrompt>, Vec<DiscoveryDiagnostic>) {
         let root = self.config_root(ctx);
         let cap = Some(ANTIGRAVITY_MAX_PROMPT_BYTES);
+        let scan = ScanCtx::new(ctx, managed);
         let mut prompts = Vec::new();
 
         if let Some(gemini) = inspect_prompt_file(
@@ -156,8 +156,7 @@ impl AgentAdapter for AntigravityAdapter {
             "GEMINI.md".to_owned(),
             Slug::new("antigravity-gemini").ok(),
             cap,
-            ctx,
-            managed,
+            scan,
         ) {
             prompts.push(gemini);
         }
@@ -168,8 +167,7 @@ impl AgentAdapter for AntigravityAdapter {
             "AGENTS.md".to_owned(),
             Slug::new("antigravity-agents").ok(),
             cap,
-            ctx,
-            managed,
+            scan,
         ) {
             prompts.push(agents);
         }
@@ -179,8 +177,7 @@ impl AgentAdapter for AntigravityAdapter {
             self.id(),
             Some("rules"),
             cap,
-            ctx,
-            managed,
+            scan,
         );
         prompts.extend(rule_prompts);
         prompts.sort_by(|a, b| (&a.raw_name, &a.path).cmp(&(&b.raw_name, &b.path)));
