@@ -103,6 +103,39 @@ pub enum SyncOpKind {
     },
 }
 
+/// Coarse classification of a [`SyncOpKind`] for summaries, counters, and UI styling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SyncOpCategory {
+    Create,
+    Update,
+    Remove,
+}
+
+/// Counts of planned operations broken down by [`SyncOpCategory`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SyncOpCounts {
+    pub creates: usize,
+    pub updates: usize,
+    pub removals: usize,
+}
+
+impl SyncOpKind {
+    pub fn category(&self) -> SyncOpCategory {
+        match self {
+            SyncOpKind::CreateFile { .. }
+            | SyncOpKind::CreateSymlink { .. }
+            | SyncOpKind::CreateDirCopy { .. } => SyncOpCategory::Create,
+            SyncOpKind::UpdateFile { .. }
+            | SyncOpKind::UpdateSymlink { .. }
+            | SyncOpKind::UpdateDirCopy { .. }
+            | SyncOpKind::ReplaceEntry { .. } => SyncOpCategory::Update,
+            SyncOpKind::RemoveFile { .. }
+            | SyncOpKind::RemoveSymlink { .. }
+            | SyncOpKind::RemoveDirCopy { .. } => SyncOpCategory::Remove,
+        }
+    }
+}
+
 /// Why a [`SyncOp`] is mutating its target path (replaces mutually exclusive drift/adoption flags).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SyncOpOrigin {
@@ -132,13 +165,12 @@ pub struct SyncOp {
 }
 
 impl SyncOp {
+    pub fn category(&self) -> SyncOpCategory {
+        self.kind.category()
+    }
+
     pub fn is_removal(&self) -> bool {
-        matches!(
-            self.kind,
-            SyncOpKind::RemoveFile { .. }
-                | SyncOpKind::RemoveSymlink { .. }
-                | SyncOpKind::RemoveDirCopy { .. }
-        )
+        self.kind.category() == SyncOpCategory::Remove
     }
 
     pub fn is_drifted(&self) -> bool {
@@ -239,6 +271,18 @@ impl SyncPlan {
 
     pub fn has_changes(&self) -> bool {
         !self.ops.is_empty()
+    }
+
+    pub fn op_counts(&self) -> SyncOpCounts {
+        let mut counts = SyncOpCounts::default();
+        for op in &self.ops {
+            match op.category() {
+                SyncOpCategory::Create => counts.creates += 1,
+                SyncOpCategory::Update => counts.updates += 1,
+                SyncOpCategory::Remove => counts.removals += 1,
+            }
+        }
+        counts
     }
 }
 

@@ -3,7 +3,7 @@
 use patchbay_core::AgentId;
 use rune::{Color, El, ScrollSpec, TextStyle, col, el, row, text};
 
-use crate::state::State;
+use crate::state::{State, ToggleDisplayState};
 
 fn hex(s: &str) -> Color {
     rune::color::hex(s).unwrap_or(Color::BLACK)
@@ -158,69 +158,114 @@ pub enum ButtonKind {
     Danger,
 }
 
-/// Text button. Disabled buttons render dimmed and carry no handler.
-#[allow(clippy::too_many_arguments)]
-pub fn button(
-    p: &Palette,
-    key: impl Into<String>,
-    label: impl Into<String>,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ButtonSize {
+    Regular,
+    Small,
+}
+
+/// Text button builder. Defaults to `ButtonKind::Default`, regular size, and enabled.
+/// Disabled buttons render dimmed and carry no handler.
+pub struct Button {
+    key: String,
+    label: String,
     kind: ButtonKind,
-    small: bool,
+    size: ButtonSize,
     enabled: bool,
-    on_press: impl Fn(&mut State) + 'static,
-) -> El {
-    let label = label.into();
-    let (fill, fg, border, hover) = match kind {
-        ButtonKind::Default => (p.secondary, p.fg, p.border, p.muted),
-        ButtonKind::Primary => (p.primary, p.primary_fg, p.primary, p.primary.alpha(0.9)),
-        ButtonKind::Soft => (
-            p.accent_surface,
-            p.fg,
-            p.primary.alpha(0.4),
-            p.primary.alpha(0.24),
-        ),
-        ButtonKind::Danger => (
-            p.destructive.alpha(0.14),
-            p.destructive,
-            p.destructive.alpha(0.4),
-            p.destructive.alpha(0.24),
-        ),
-    };
-    let mut b = row()
-        .key(key.into())
-        .role("button")
-        .label(label.clone())
-        .center()
-        .px(if small { 8.0 } else { 10.0 })
-        .h(if small { 22.0 } else { 26.0 })
-        .radius(if small { 5.0 } else { 6.0 })
-        .fill(fill)
-        .border(1.0, border)
-        .child(
-            text(label)
-                .font(if small { SMALL } else { LABEL })
-                .color(fg)
-                .single_line(),
-        );
-    if enabled {
-        b = b.focusable(true).hover(hover).on_press(on_press);
-    } else {
-        b = b.disabled(true).opacity(0.45);
+}
+
+impl Button {
+    pub fn new(key: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            key: key.into(),
+            label: label.into(),
+            kind: ButtonKind::Default,
+            size: ButtonSize::Regular,
+            enabled: true,
+        }
     }
-    b
+
+    pub fn primary(key: impl Into<String>, label: impl Into<String>) -> Self {
+        Self::new(key, label).kind(ButtonKind::Primary)
+    }
+
+    pub fn soft(key: impl Into<String>, label: impl Into<String>) -> Self {
+        Self::new(key, label).kind(ButtonKind::Soft)
+    }
+
+    pub fn danger(key: impl Into<String>, label: impl Into<String>) -> Self {
+        Self::new(key, label).kind(ButtonKind::Danger)
+    }
+
+    pub fn kind(mut self, kind: ButtonKind) -> Self {
+        self.kind = kind;
+        self
+    }
+
+    pub fn small(mut self) -> Self {
+        self.size = ButtonSize::Small;
+        self
+    }
+
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    pub fn build(self, p: &Palette, on_press: impl Fn(&mut State) + 'static) -> El {
+        let small = self.size == ButtonSize::Small;
+        let (fill, fg, border, hover) = match self.kind {
+            ButtonKind::Default => (p.secondary, p.fg, p.border, p.muted),
+            ButtonKind::Primary => (p.primary, p.primary_fg, p.primary, p.primary.alpha(0.9)),
+            ButtonKind::Soft => (
+                p.accent_surface,
+                p.fg,
+                p.primary.alpha(0.4),
+                p.primary.alpha(0.24),
+            ),
+            ButtonKind::Danger => (
+                p.destructive.alpha(0.14),
+                p.destructive,
+                p.destructive.alpha(0.4),
+                p.destructive.alpha(0.24),
+            ),
+        };
+        let mut b = row()
+            .key(self.key)
+            .role("button")
+            .label(self.label.clone())
+            .center()
+            .px(if small { 8.0 } else { 10.0 })
+            .h(if small { 22.0 } else { 26.0 })
+            .radius(if small { 5.0 } else { 6.0 })
+            .fill(fill)
+            .border(1.0, border)
+            .child(
+                text(self.label)
+                    .font(if small { SMALL } else { LABEL })
+                    .color(fg)
+                    .single_line(),
+            );
+        if self.enabled {
+            b = b.focusable(true).hover(hover).on_press(on_press);
+        } else {
+            b = b.disabled(true).opacity(0.45);
+        }
+        b
+    }
 }
 
 /// Per-agent toggle pill (`AG` / `OC` / `Kiro`) with an optional dirty pip.
-#[allow(clippy::too_many_arguments)]
 pub fn agent_toggle(
     p: &Palette,
     key: impl Into<String>,
     agent: AgentId,
-    on: bool,
-    dirty: bool,
+    state: ToggleDisplayState,
     a11y_label: impl Into<String>,
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
+    let on = state.is_on();
+    let dirty = state.is_dirty();
     let dot = el()
         .size(6.0, 6.0)
         .radius(3.0)

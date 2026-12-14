@@ -9,8 +9,8 @@ use rune::{El, ScrollSpec, col, row, text};
 use crate::snapshot::PromptCard;
 use crate::state::{PromptPane, State};
 use crate::ui::widgets::{
-    ButtonKind, MONO_SMALL, NAME, Palette, SMALL, Tone, agent_toggle, button, dot, empty_state,
-    pill, segment_tab, slug_chip,
+    Button, MONO_SMALL, NAME, Palette, SMALL, Tone, agent_toggle, dot, empty_state, pill,
+    segment_tab, slug_chip,
 };
 use crate::ui::{header, header_area, sync_cta};
 
@@ -21,15 +21,11 @@ pub fn view(s: &State, p: &Palette) -> El {
 
     let actions = row()
         .child(header_budget_pill(p, ag_bytes, cap))
-        .child(button(
-            p,
-            "prompt-new",
-            "+ New",
-            ButtonKind::Soft,
-            false,
-            !s.busy(),
-            |s: &mut State| s.start_new_prompt(),
-        ))
+        .child(
+            Button::soft("prompt-new", "+ New")
+                .enabled(!s.busy())
+                .build(p, |s: &mut State| s.start_new_prompt()),
+        )
         .child(sync_cta(s, p));
 
     let head = header_area(p).child(header(p, "System Prompts", actions));
@@ -154,8 +150,7 @@ fn module_row(s: &State, p: &Palette, prompt: &PromptCard, idx: usize, total: us
             p,
             format!("prompt-toggle-{}-{}", prompt.slug, agent.as_str()),
             agent,
-            display.is_on(),
-            display.is_dirty(),
+            display,
             format!("{} for {}", prompt.title, agent.display_name()),
             move |s: &mut State| s.toggle_prompt(&slug, agent),
         ));

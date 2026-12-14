@@ -105,7 +105,7 @@ pub enum Command {
     Import(ImportArgs),
 
     /// Preview exact pending file and symlink changes without touching disk.
-    Diff(DiffArgs),
+    Diff(PlanArgs),
 
     /// Apply planned changes to agent directories with automatic pre-sync backups.
     Sync(SyncArgs),
@@ -184,18 +184,6 @@ impl PlanArgs {
             allow_drift: self.force,
             ..PlanOptions::default()
         }
-    }
-}
-
-#[derive(Debug, Args)]
-pub struct DiffArgs {
-    #[command(flatten)]
-    pub plan: PlanArgs,
-}
-
-impl DiffArgs {
-    pub fn to_plan_options(&self) -> PlanOptions {
-        self.plan.to_plan_options()
     }
 }
 

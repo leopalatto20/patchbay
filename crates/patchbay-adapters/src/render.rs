@@ -2,20 +2,33 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use patchbay_core::{
-    AgentId, DesiredPayload, DesiredTarget, PathContext, PatchbayStore, PlanOptions, PromptModule,
-    ResourceKind, Result as CoreResult, Scope, StoreError, StoreSnapshot, SyncPlan, SyncStrategy,
-    SyncWarning, SyncWarningKind, hash_dir_tree, normalize_markdown_newlines, plan_sync,
-    render_prompt_with_passthrough_frontmatter,
+    AgentId, DesiredPayload, DesiredTarget, PathContext, PatchbayStore, PlanOptions, ResourceKind,
+    Result as CoreResult, Scope, StoreError, StoreSnapshot, SyncBackupSummary, SyncManifest,
+    SyncPlan, SyncStrategy, SyncWarning, SyncWarningKind, hash_dir_tree,
+    normalize_markdown_newlines, plan_sync, render_prompt_with_passthrough_frontmatter,
 };
 
+use crate::discovery::{DiscoveryReport, discover_all_with_managed};
+use crate::fs_inspect::ManagedTargetSet;
 use crate::{AgentAdapter, PromptTarget, builtin_adapters};
 
 /// Filename prefix for PatchBay-managed files inside multi-file prompt directories (e.g. Kiro steering).
 pub const MANAGED_PROMPT_FILE_PREFIX: &str = "patchbay-";
 
+/// Complete, consistent read-only view of a scope's canonical store, discovered
+/// agent configurations, planned sync changes, and retained sync backups.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceSnapshot {
+    pub store_initialized: bool,
+    pub store: StoreSnapshot,
+    pub discovery: DiscoveryReport,
+    pub plan: SyncPlan,
+    pub backups: Vec<SyncBackupSummary>,
+}
+
 /// Output of rendering desired sync targets for one or more agents.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct RenderOutput {
+pub(crate) struct RenderOutput {
     pub targets: Vec<DesiredTarget>,
     pub warnings: Vec<SyncWarning>,
 }
@@ -25,7 +38,7 @@ pub struct RenderOutput {
 /// Only manages installed agents: if `adapter.config_root(ctx)` does not exist on disk,
 /// no targets are emitted (and a `SyncWarningKind::AgentNotInstalled` warning is recorded
 /// if any skills or prompts are enabled for that agent).
-pub fn render_adapter_targets(
+pub(crate) fn render_adapter_targets(
     adapter: &dyn AgentAdapter,
     snapshot: &StoreSnapshot,
     ctx: &PathContext,
@@ -105,7 +118,8 @@ pub fn render_adapter_targets(
     match adapter.prompt_target(ctx) {
         PromptTarget::SingleFile { path, max_bytes } => {
             if !enabled_prompts.is_empty() {
-                let rendered = render_single_file_prompts(&enabled_prompts);
+                let rendered =
+                    render_single_file_prompts(enabled_prompts.iter().map(|p| p.body.as_str()));
                 if let Some(limit) = max_bytes
                     && rendered.len() > limit
                 {
@@ -190,10 +204,10 @@ fn warn_if_symlinked_ancestor(
 
 /// Concatenates enabled prompt module bodies cleanly with blank lines (no HTML comments
 /// that would consume context tokens or count against size caps).
-pub fn render_single_file_prompts(prompts: &[&PromptModule]) -> String {
-    let sections: Vec<String> = prompts
-        .iter()
-        .map(|p| normalize_markdown_newlines(&p.body))
+pub fn render_single_file_prompts<'a>(bodies: impl IntoIterator<Item = &'a str>) -> String {
+    let sections: Vec<String> = bodies
+        .into_iter()
+        .map(normalize_markdown_newlines)
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
         .collect();
@@ -208,7 +222,7 @@ pub fn render_single_file_prompts(prompts: &[&PromptModule]) -> String {
 }
 
 /// Renders desired targets across all `adapters` filtered by `options.includes_agent`.
-pub fn render_all_targets(
+fn render_all_targets(
     adapters: &[Box<dyn AgentAdapter>],
     snapshot: &StoreSnapshot,
     ctx: &PathContext,
@@ -226,6 +240,24 @@ pub fn render_all_targets(
     Ok(combined)
 }
 
+fn plan_sync_from_loaded(
+    adapters: &[Box<dyn AgentAdapter>],
+    ctx: &PathContext,
+    scope: &Scope,
+    snapshot: &StoreSnapshot,
+    manifest: &SyncManifest,
+    options: &PlanOptions,
+) -> CoreResult<SyncPlan> {
+    let rendered = render_all_targets(adapters, snapshot, ctx, options)?;
+    plan_sync(
+        scope.clone(),
+        &rendered.targets,
+        manifest,
+        rendered.warnings,
+        options,
+    )
+}
+
 /// Convenience entrypoint: loads the store snapshot + sync manifest for `scope`, renders
 /// desired targets across all built-in adapters, and computes a deterministic [`SyncPlan`].
 pub fn plan_sync_for_store(
@@ -237,12 +269,31 @@ pub fn plan_sync_for_store(
     let snapshot = store.snapshot(scope)?;
     let manifest = store.load_manifest(scope)?;
     let adapters = builtin_adapters();
-    let rendered = render_all_targets(&adapters, &snapshot, ctx, options)?;
-    plan_sync(
-        scope.clone(),
-        &rendered.targets,
-        &manifest,
-        rendered.warnings,
-        options,
-    )
+    plan_sync_from_loaded(&adapters, ctx, scope, &snapshot, &manifest, options)
+}
+
+/// Loads a consistent read-only [`WorkspaceSnapshot`] for `scope`, reading the store snapshot
+/// and sync manifest once and reusing them across discovery and sync planning.
+pub fn inspect_workspace(
+    store: &PatchbayStore,
+    ctx: &PathContext,
+    scope: &Scope,
+    options: &PlanOptions,
+) -> CoreResult<WorkspaceSnapshot> {
+    let store_initialized = store.is_initialized();
+    let store_snapshot = store.snapshot(scope)?;
+    let manifest = store.load_manifest(scope)?;
+    let adapters = builtin_adapters();
+    let managed = ManagedTargetSet::from_paths(manifest.managed_paths());
+    let discovery = discover_all_with_managed(&adapters, ctx, &managed);
+    let plan = plan_sync_from_loaded(&adapters, ctx, scope, &store_snapshot, &manifest, options)?;
+    let backups = store.list_sync_backups(scope)?;
+
+    Ok(WorkspaceSnapshot {
+        store_initialized,
+        store: store_snapshot,
+        discovery,
+        plan,
+        backups,
+    })
 }

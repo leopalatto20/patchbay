@@ -3,42 +3,38 @@ use std::fs;
 use std::path::Path;
 
 use patchbay_adapters::{
-    ANTIGRAVITY_MAX_PROMPT_BYTES, DiscoveredSkill, DiscoveryDiagnosticKind, DiscoverySource,
-    EntryLinkKind, GroupRelation, MANAGED_PROMPT_FILE_PREFIX, Ownership, SkillGroup,
-    is_skill_entry_eligible, pick_preferred_skill_entry, render_single_file_prompts,
+    ANTIGRAVITY_MAX_PROMPT_BYTES, DiscoveredSkill, DiscoveryDiagnosticKind, DiscoveryReport,
+    DiscoverySource, EntryLinkKind, GroupRelation, MANAGED_PROMPT_FILE_PREFIX, Ownership,
+    PromptTarget, SkillGroup, WorkspaceSnapshot, render_single_file_prompts,
 };
 use patchbay_core::{
-    AgentId, PathContext, ResourceKind, Slug, normalize_markdown_newlines,
+    AgentId, PathContext, ResourceKind, Slug, SyncOpCategory, normalize_markdown_newlines,
     render_prompt_with_passthrough_frontmatter,
 };
 
-use crate::snapshot::review::{op_class, review_model};
+use crate::snapshot::review::review_model;
 use crate::snapshot::{
-    AgentFlags, AgentStatus, AppSnapshot, BackupCard, BuildInput, ImportCandidate, OpClass,
-    PromptBaselines, PromptCard, PromptTargets, SkillCard, SnapshotPhase, TargetState,
-    UnmanagedCard, UnmanagedResolution, UnmanagedSteeringFile, agent_index,
+    AgentFlags, AgentStatus, AppSnapshot, BackupCard, ImportCandidate, PromptBaselines, PromptCard,
+    PromptTargets, SkillCard, SnapshotPhase, TargetState, UnmanagedCard, UnmanagedResolution,
+    UnmanagedSteeringFile, agent_index,
 };
 
 const PREVIEW_MAX_LINES: usize = 14;
 const PREVIEW_MAX_CHARS: usize = 1_200;
 
-pub fn build_snapshot(input: &BuildInput<'_>, baselines: &mut PromptBaselines) -> AppSnapshot {
-    let BuildInput {
-        ctx,
-        store,
-        report,
-        plan,
-        plan_id,
-        backups,
-    } = *input;
+pub fn build_snapshot(
+    ctx: &PathContext,
+    workspace: &WorkspaceSnapshot,
+    plan_id: u64,
+    baselines: &mut PromptBaselines,
+) -> AppSnapshot {
+    let store = &workspace.store;
+    let report = &workspace.discovery;
+    let plan = &workspace.plan;
+    let backups = &workspace.backups;
 
-    let installed: AgentFlags = AgentId::ALL.map(|agent| {
-        report
-            .agents
-            .iter()
-            .find(|a| a.agent == agent)
-            .is_some_and(|a| a.installed)
-    });
+    let installed: AgentFlags =
+        AgentId::ALL.map(|agent| report.agent(agent).is_some_and(|a| a.installed));
 
     let agents = AgentId::ALL
         .iter()
@@ -51,11 +47,12 @@ pub fn build_snapshot(input: &BuildInput<'_>, baselines: &mut PromptBaselines) -
         .collect();
 
     // Pending ops/conflicts by (agent, kind, slug).
-    let mut pending: BTreeMap<(AgentId, ResourceKind, Option<Slug>), OpClass> = BTreeMap::new();
+    let mut pending: BTreeMap<(AgentId, ResourceKind, Option<Slug>), SyncOpCategory> =
+        BTreeMap::new();
     for op in &plan.ops {
         pending.insert(
             (op.agent, op.resource_kind, op.slug.clone()),
-            op_class(&op.kind),
+            op.category(),
         );
     }
     let conflicted: BTreeSet<(AgentId, ResourceKind, Option<Slug>)> = plan
@@ -78,9 +75,9 @@ pub fn build_snapshot(input: &BuildInput<'_>, baselines: &mut PromptBaselines) -
                     TargetState::Conflict
                 } else if let Some(class) = pending.get(&key) {
                     match class {
-                        OpClass::Create => TargetState::PendingCreate,
-                        OpClass::Update => TargetState::PendingUpdate,
-                        OpClass::Remove => TargetState::PendingRemove,
+                        SyncOpCategory::Create => TargetState::PendingCreate,
+                        SyncOpCategory::Update => TargetState::PendingUpdate,
+                        SyncOpCategory::Remove => TargetState::PendingRemove,
                     }
                 } else if enabled[i] && !installed[i] {
                     TargetState::NotInstalled
@@ -170,36 +167,11 @@ pub fn build_snapshot(input: &BuildInput<'_>, baselines: &mut PromptBaselines) -
         })
         .collect();
 
-    let ag_prompts: Vec<_> = store.prompts_for(AgentId::Antigravity).collect();
-    let gemini_bytes = if ag_prompts.is_empty() {
-        0
-    } else {
-        render_single_file_prompts(&ag_prompts).len()
-    };
+    let gemini_bytes =
+        render_single_file_prompts(store.prompts_for(AgentId::Antigravity).map(|p| p.body.as_str()))
+            .len();
 
-    let kiro_unmanaged = report
-        .agents
-        .iter()
-        .find(|a| a.agent == AgentId::Kiro)
-        .map(|kiro| {
-            kiro.prompts
-                .iter()
-                .filter(|p| p.ownership == Ownership::Unmanaged)
-                .map(|p| UnmanagedSteeringFile {
-                    filename: p.raw_name.clone(),
-                    path: tilde(ctx, &p.path),
-                    bytes: p.byte_len.unwrap_or(0),
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-
-    let prompt_targets = PromptTargets {
-        antigravity_path: tilde(ctx, &ctx.home_dir.join(".gemini/config/GEMINI.md")),
-        opencode_path: tilde(ctx, &ctx.home_dir.join(".config/opencode/AGENTS.md")),
-        kiro_dir: format!("{}/", tilde(ctx, &ctx.home_dir.join(".kiro/steering"))),
-        kiro_unmanaged,
-    };
+    let prompt_targets = prompt_targets_from_discovery(ctx, report);
 
     let canonical: BTreeSet<&Slug> = store.skills.iter().map(|s| s.slug()).collect();
     let unmanaged = report
@@ -231,23 +203,45 @@ pub fn build_snapshot(input: &BuildInput<'_>, baselines: &mut PromptBaselines) -
         gemini_bytes,
         gemini_cap: ANTIGRAVITY_MAX_PROMPT_BYTES,
         review: review_model(ctx, store, plan, plan_id),
-        latest_backup: backup_cards.first().map(|b| b.snapshot_id.clone()),
         backups: backup_cards,
     }
 }
 
+fn prompt_targets_from_discovery(ctx: &PathContext, report: &DiscoveryReport) -> PromptTargets {
+    let mut targets = PromptTargets::default();
+    if let Some(ag) = report.agent(AgentId::Antigravity)
+        && let PromptTarget::SingleFile { path, .. } = &ag.prompt_target
+    {
+        targets.antigravity_path = tilde(ctx, path);
+    }
+    if let Some(oc) = report.agent(AgentId::OpenCode)
+        && let PromptTarget::SingleFile { path, .. } = &oc.prompt_target
+    {
+        targets.opencode_path = tilde(ctx, path);
+    }
+    if let Some(kiro) = report.agent(AgentId::Kiro) {
+        if let PromptTarget::Directory { dir } = &kiro.prompt_target {
+            targets.kiro_dir = format!("{}/", tilde(ctx, dir));
+        }
+        targets.kiro_unmanaged = kiro
+            .prompts
+            .iter()
+            .filter(|p| p.ownership == Ownership::Unmanaged)
+            .map(|p| UnmanagedSteeringFile {
+                filename: p.raw_name.clone(),
+            })
+            .collect();
+    }
+    targets
+}
+
 fn unmanaged_card(ctx: &PathContext, group: &SkillGroup) -> Option<UnmanagedCard> {
-    let entries: Vec<&DiscoveredSkill> = group
-        .entries
-        .iter()
-        .filter(|e| e.ownership == Ownership::Unmanaged)
-        .collect();
+    let entries: Vec<&DiscoveredSkill> = group.unmanaged_entries().collect();
     let first = *entries.first()?;
 
-    let preferred = pick_preferred_skill_entry(&group.entries, false).unwrap_or(first);
-
+    let preferred = group.preferred_entry(false).unwrap_or(first);
     let diverged = group.relation == GroupRelation::Diverged;
-    let importable = entries.iter().any(|e| is_skill_entry_eligible(e, false));
+    let importable = group.is_importable(false);
 
     let source_label = if entries
         .iter()
@@ -282,20 +276,22 @@ fn unmanaged_card(ctx: &PathContext, group: &SkillGroup) -> Option<UnmanagedCard
     }
 
     let resolution = if diverged {
-        let mut seen = BTreeSet::new();
-        let mut candidates = Vec::new();
-        for entry in entries.iter().filter(|e| is_skill_entry_eligible(e, false)) {
-            let hash = entry.content_hash.clone().unwrap_or_default();
-            if !seen.insert(hash.clone()) {
-                continue;
-            }
-            candidates.push(ImportCandidate {
+        let candidates: Vec<ImportCandidate> = group
+            .eligible_candidates(false)
+            .into_iter()
+            .map(|entry| ImportCandidate {
                 source_label: source_name(entry.source).to_owned(),
                 path: tilde(ctx, &entry.path),
                 entry_path: entry.path.clone(),
-                hash: hash.chars().take(8).collect(),
-            });
-        }
+                hash: entry
+                    .content_hash
+                    .as_deref()
+                    .unwrap_or("")
+                    .chars()
+                    .take(8)
+                    .collect(),
+            })
+            .collect();
         if candidates.is_empty() {
             UnmanagedResolution::DivergedNotImportable
         } else {

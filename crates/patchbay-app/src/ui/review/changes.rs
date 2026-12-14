@@ -1,12 +1,12 @@
-use patchbay_core::{AgentId, ResourceKind};
+use patchbay_core::{AgentId, ResourceKind, SyncOpCategory};
 use rune::{Color, El, ScrollSpec, col, row, text};
 
-use crate::snapshot::{ConflictRow, DiffPayload, OpClass, OpRow};
+use crate::snapshot::{ConflictRow, DiffPayload, OpRow};
 use crate::state::{ReviewPane, ReviewSelection, State};
 use crate::ui::review::diff::diff_inspector_pane;
 use crate::ui::widgets::{
-    ButtonKind, LABEL, MONO_SMALL, MONO_TAG, NAME, Palette, SECTION, SMALL, TINY, Tone, badge,
-    button, dot, empty_state, pill,
+    Button, LABEL, MONO_SMALL, MONO_TAG, NAME, Palette, SECTION, SMALL, TINY, Tone, badge, dot,
+    empty_state, pill,
 };
 
 pub(super) fn changes_pane(s: &State, p: &Palette) -> El {
@@ -68,18 +68,17 @@ fn in_sync_card(s: &State, p: &Palette) -> El {
             Tone::Ok,
         ));
     if backups > 0 {
-        card = card.child(button(
-            p,
-            "in-sync-view-backups",
-            format!(
-                "View {backups} backup{}",
-                if backups == 1 { "" } else { "s" }
-            ),
-            ButtonKind::Default,
-            true,
-            true,
-            |s: &mut State| s.set_review_pane(ReviewPane::Backups),
-        ));
+        card = card.child(
+            Button::new(
+                "in-sync-view-backups",
+                format!(
+                    "View {backups} backup{}",
+                    if backups == 1 { "" } else { "s" }
+                ),
+            )
+            .small()
+            .build(p, |s: &mut State| s.set_review_pane(ReviewPane::Backups)),
+        );
     }
     card
 }
@@ -179,9 +178,9 @@ fn change_list_pane(s: &State, p: &Palette, selection: Option<&ReviewSelection>)
 fn op_list_row(p: &Palette, op: &OpRow, selected: bool) -> El {
     let key = op.key.clone();
     let (glyph, accent) = match op.class {
-        OpClass::Create => ("+", p.success),
-        OpClass::Update => ("~", p.warning),
-        OpClass::Remove => ("-", p.destructive),
+        SyncOpCategory::Create => ("+", p.success),
+        SyncOpCategory::Update => ("~", p.warning),
+        SyncOpCategory::Remove => ("-", p.destructive),
     };
     let kind_label = match op.resource_kind {
         ResourceKind::Skill => "skill",

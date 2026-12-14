@@ -122,6 +122,12 @@ impl DiscoveredSkill {
     pub fn is_importable(&self) -> bool {
         self.importability() != Importability::Blocked
     }
+
+    /// True if this entry is unmanaged and eligible for import under `include_external_symlinks`.
+    pub fn is_eligible_for_import(&self, include_external_symlinks: bool) -> bool {
+        self.ownership == Ownership::Unmanaged
+            && self.importability().allows_import(include_external_symlinks)
+    }
 }
 
 /// A global system prompt / rule file discovered in an agent config dir.
@@ -175,6 +181,12 @@ impl DiscoveredPrompt {
     /// True if this prompt has a valid slug, readable file, and no fatal parse/link errors.
     pub fn is_importable(&self) -> bool {
         self.importability() != Importability::Blocked
+    }
+
+    /// True if this entry is unmanaged and eligible for import under `include_external_symlinks`.
+    pub fn is_eligible_for_import(&self, include_external_symlinks: bool) -> bool {
+        self.ownership == Ownership::Unmanaged
+            && self.importability().allows_import(include_external_symlinks)
     }
 }
 
@@ -230,6 +242,78 @@ impl SkillGroup {
             })
             .collect()
     }
+
+    /// Iterates over all unmanaged entries in this group.
+    pub fn unmanaged_entries(&self) -> impl Iterator<Item = &DiscoveredSkill> {
+        self.entries
+            .iter()
+            .filter(|e| e.ownership == Ownership::Unmanaged)
+    }
+
+    /// Picks the preferred unmanaged skill entry to import (preferring `~/.agents/skills/`).
+    pub fn preferred_entry(&self, include_external_symlinks: bool) -> Option<&DiscoveredSkill> {
+        self.entries
+            .iter()
+            .find(|e| {
+                e.source == DiscoverySource::SharedSkillsPool
+                    && e.is_eligible_for_import(include_external_symlinks)
+            })
+            .or_else(|| {
+                self.entries
+                    .iter()
+                    .find(|e| e.is_eligible_for_import(include_external_symlinks))
+            })
+    }
+
+    /// Returns eligible unmanaged entries deduplicated by content hash (for diverged choice UI).
+    pub fn eligible_candidates(&self, include_external_symlinks: bool) -> Vec<&DiscoveredSkill> {
+        let mut seen_hashes = BTreeSet::new();
+        let mut candidates = Vec::new();
+        for entry in self
+            .entries
+            .iter()
+            .filter(|e| e.is_eligible_for_import(include_external_symlinks))
+        {
+            let hash = entry.content_hash.as_deref().unwrap_or("");
+            if seen_hashes.insert(hash) {
+                candidates.push(entry);
+            }
+        }
+        candidates
+    }
+
+    /// True if at least one unmanaged entry in this group is eligible for import.
+    pub fn is_importable(&self, include_external_symlinks: bool) -> bool {
+        self.entries
+            .iter()
+            .any(|e| e.is_eligible_for_import(include_external_symlinks))
+    }
+
+    /// Computes the agents that should be auto-enabled when importing `entry` from this group.
+    ///
+    /// When `match_content_hash` is true (e.g. choosing one copy of a diverged group), only agents
+    /// holding a matching content hash are enabled.
+    pub(crate) fn enable_agents_for(
+        &self,
+        entry: &DiscoveredSkill,
+        include_external_symlinks: bool,
+        match_content_hash: bool,
+    ) -> Vec<AgentId> {
+        self.entries
+            .iter()
+            .filter(|e| {
+                e.presence == SkillPresence::Explicit
+                    && e.importability().allows_import(include_external_symlinks)
+                    && (!match_content_hash || e.content_hash == entry.content_hash)
+            })
+            .filter_map(|e| match e.source {
+                DiscoverySource::Agent(agent) => Some(agent),
+                DiscoverySource::SharedSkillsPool => None,
+            })
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
 }
 
 /// Cross-agent deduplicated view of a discovered prompt slug.
@@ -255,4 +339,11 @@ pub struct DiscoveryReport {
     pub skill_groups: Vec<SkillGroup>,
     pub prompt_groups: Vec<PromptGroup>,
     pub diagnostics: Vec<DiscoveryDiagnostic>,
+}
+
+impl DiscoveryReport {
+    /// Looks up the discovery summary for a specific agent.
+    pub fn agent(&self, agent: AgentId) -> Option<&AgentDiscovery> {
+        self.agents.iter().find(|a| a.agent == agent)
+    }
 }

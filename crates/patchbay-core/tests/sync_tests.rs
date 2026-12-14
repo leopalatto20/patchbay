@@ -7,8 +7,7 @@ use std::path::PathBuf;
 use patchbay_core::{
     AgentId, ConflictKind, DesiredPayload, DesiredTarget, ManagedEntryKind, PathContext,
     PatchbayStore, PlanOptions, ResourceKind, RollbackOptions, Scope, Slug, StoreError, SyncOpKind,
-    TargetDiff, apply_sync_plan, apply_sync_plan_with_retention, hash_dir_tree, list_sync_backups,
-    load_manifest, plan_sync, rollback_sync, rollback_sync_with_retention,
+    TargetDiff, hash_dir_tree, plan_sync,
 };
 use tempfile::TempDir;
 
@@ -69,7 +68,7 @@ fn plan_and_apply_is_idempotent_with_zero_spurious_diffs() {
         },
     ];
 
-    let manifest = load_manifest(store.layout(), &Scope::Global).unwrap();
+    let manifest = store.load_manifest(&Scope::Global).unwrap();
     let plan = plan_sync(
         Scope::Global,
         &desired,
@@ -81,7 +80,7 @@ fn plan_and_apply_is_idempotent_with_zero_spurious_diffs() {
     assert_eq!(plan.ops.len(), 3);
     assert!(plan.conflicts.is_empty());
 
-    let report = apply_sync_plan(store.layout(), &plan).unwrap();
+    let report = store.apply_sync_plan(&plan).unwrap();
     assert_eq!(report.created, 3);
     assert_eq!(report.updated, 0);
     assert_eq!(report.removed, 0);
@@ -93,7 +92,7 @@ fn plan_and_apply_is_idempotent_with_zero_spurious_diffs() {
     assert!(copy_target.join("SKILL.md").is_file());
 
     // Re-plan must yield zero ops and 3 unchanged targets.
-    let manifest_after = load_manifest(store.layout(), &Scope::Global).unwrap();
+    let manifest_after = store.load_manifest(&Scope::Global).unwrap();
     assert_eq!(manifest_after.len(), 3);
     let replan = plan_sync(
         Scope::Global,
@@ -239,7 +238,7 @@ fn unmanaged_file_collision_blocks_until_approved_and_rollback_restores_it() {
 
     // Roll back: original unmanaged file is restored verbatim and manifest returns to empty.
     let rb = store
-        .rollback_sync(&Scope::Global, &snap_id, &RollbackOptions::default())
+        .rollback_sync(&Scope::Global, Some(&snap_id), &RollbackOptions::default())
         .unwrap();
     assert_eq!(rb.restored_targets, 1);
     assert_eq!(rb.manifest_entries_restored, 0);
@@ -442,42 +441,39 @@ fn rollback_blocks_on_post_sync_drift_unless_forced_and_creates_safety_snapshot(
     fs::write(&target, "edited after sync\n").unwrap();
 
     // Default rollback refuses to clobber post-sync edit.
-    let err = rollback_sync(
-        store.layout(),
-        &Scope::Global,
-        &snap_id,
-        &RollbackOptions::default(),
-    )
-    .unwrap_err();
+    let err = store
+        .rollback_sync(&Scope::Global, Some(&snap_id), &RollbackOptions::default())
+        .unwrap_err();
     assert!(matches!(err, StoreError::RollbackDrift { count: 1, .. }));
     assert_eq!(fs::read_to_string(&target).unwrap(), "edited after sync\n");
 
     // Forced rollback succeeds, removes the newly-created file, AND creates a safety snapshot.
-    let rb = rollback_sync(
-        store.layout(),
-        &Scope::Global,
-        &snap_id,
-        &RollbackOptions {
-            force: true,
-            create_safety_snapshot: true,
-        },
-    )
-    .unwrap();
+    let rb = store
+        .rollback_sync(
+            &Scope::Global,
+            Some(&snap_id),
+            &RollbackOptions {
+                force: true,
+                create_safety_snapshot: true,
+            },
+        )
+        .unwrap();
     assert_eq!(rb.removed_targets, 1);
     assert!(!target.exists());
     let safety_id = rb.safety_snapshot_id.expect("safety snapshot created");
 
-    // Rolling back the safety snapshot restores "edited after sync\n"!
-    let undo_rb = rollback_sync(
-        store.layout(),
-        &Scope::Global,
-        &safety_id,
-        &RollbackOptions {
-            force: true,
-            create_safety_snapshot: false,
-        },
-    )
-    .unwrap();
+    // Rolling back the latest snapshot (None -> resolves safety snapshot) restores "edited after sync\n"!
+    let undo_rb = store
+        .rollback_sync(
+            &Scope::Global,
+            None,
+            &RollbackOptions {
+                force: true,
+                create_safety_snapshot: false,
+            },
+        )
+        .unwrap();
+    assert_eq!(undo_rb.restored_snapshot_id, safety_id);
     assert_eq!(undo_rb.restored_targets, 1);
     assert_eq!(fs::read_to_string(&target).unwrap(), "edited after sync\n");
 }
@@ -485,6 +481,7 @@ fn rollback_blocks_on_post_sync_drift_unless_forced_and_creates_safety_snapshot(
 #[test]
 fn backup_retention_prunes_oldest_snapshots() {
     let (_tmp, ctx, store) = make_ctx();
+    let store = store.with_max_sync_backups(3);
     let target = ctx.home_dir.join(".config/opencode/AGENTS.md");
 
     for i in 1..=5 {
@@ -504,10 +501,10 @@ fn backup_retention_prunes_oldest_snapshots() {
             &PlanOptions::default(),
         )
         .unwrap();
-        apply_sync_plan_with_retention(store.layout(), &plan, 3).unwrap();
+        store.apply_sync_plan(&plan).unwrap();
     }
 
-    let backups = list_sync_backups(store.layout(), &Scope::Global).unwrap();
+    let backups = store.list_sync_backups(&Scope::Global).unwrap();
     assert_eq!(backups.len(), 3);
     assert!(backups[0].snapshot_id > backups[1].snapshot_id);
     assert!(backups[1].snapshot_id > backups[2].snapshot_id);
@@ -572,6 +569,7 @@ fn rollback_to_oldest_snapshot_when_retention_is_full_succeeds() {
 
     // Sync v1 (adopting original), v2, v3 with retention = 3.
     let mut snapshot_ids = Vec::new();
+    let store = store.with_max_sync_backups(3);
     for i in 1..=3 {
         let desired = vec![DesiredTarget {
             agent: AgentId::OpenCode,
@@ -586,23 +584,22 @@ fn rollback_to_oldest_snapshot_when_retention_is_full_succeeds() {
             ..Default::default()
         };
         let plan = plan_sync(Scope::Global, &desired, &manifest, Vec::new(), &opts).unwrap();
-        let report = apply_sync_plan_with_retention(store.layout(), &plan, 3).unwrap();
+        let report = store.apply_sync_plan(&plan).unwrap();
         snapshot_ids.push(report.backup_snapshot_id.unwrap());
     }
 
     let oldest_id = &snapshot_ids[0];
     // Roll back to the oldest snapshot while retention is already at max (3) and safety snapshot is enabled.
-    let rb = rollback_sync_with_retention(
-        store.layout(),
-        &Scope::Global,
-        oldest_id,
-        &RollbackOptions {
-            force: true,
-            create_safety_snapshot: true,
-        },
-        3,
-    )
-    .unwrap();
+    let rb = store
+        .rollback_sync(
+            &Scope::Global,
+            Some(oldest_id),
+            &RollbackOptions {
+                force: true,
+                create_safety_snapshot: true,
+            },
+        )
+        .unwrap();
     assert_eq!(rb.restored_targets, 1);
     assert_eq!(fs::read_to_string(&target).unwrap(), "original\n");
     assert!(store.load_manifest(&Scope::Global).unwrap().is_empty());
@@ -611,6 +608,7 @@ fn rollback_to_oldest_snapshot_when_retention_is_full_succeeds() {
 #[test]
 fn stray_file_in_sync_backups_dir_does_not_break_pruning() {
     let (_tmp, ctx, store) = make_ctx();
+    let store = store.with_max_sync_backups(2);
     let target = ctx.home_dir.join(".config/opencode/AGENTS.md");
     let backups_dir = store
         .layout()
@@ -638,10 +636,10 @@ fn stray_file_in_sync_backups_dir_does_not_break_pruning() {
             &PlanOptions::default(),
         )
         .unwrap();
-        apply_sync_plan_with_retention(store.layout(), &plan, 2).unwrap();
+        store.apply_sync_plan(&plan).unwrap();
     }
 
-    let backups = list_sync_backups(store.layout(), &Scope::Global).unwrap();
+    let backups = store.list_sync_backups(&Scope::Global).unwrap();
     assert_eq!(backups.len(), 2);
     assert!(backups_dir.join(".DS_Store").is_file());
 }
@@ -814,7 +812,7 @@ fn rollback_of_older_snapshot_preserves_manifest_entries_from_later_syncs() {
 
     // Roll back S1: A is removed, B remains on disk AND remains tracked in manifest.toml!
     store
-        .rollback_sync(&Scope::Global, &s1, &RollbackOptions::default())
+        .rollback_sync(&Scope::Global, Some(&s1), &RollbackOptions::default())
         .unwrap();
     assert!(!target_a.exists());
     assert!(target_b.is_file());
@@ -858,4 +856,14 @@ last_synced_unix_secs = 1
 "#;
     fs::write(&manifest_path, invalid_file).unwrap();
     assert!(store.load_manifest(&Scope::Global).is_err());
+}
+
+#[test]
+fn rollback_latest_when_no_backups_returns_no_sync_backups() {
+    let (_tmp, ctx, _) = make_ctx();
+    let fresh_store = PatchbayStore::new(&ctx);
+    let err = fresh_store
+        .rollback_sync(&Scope::Global, None, &RollbackOptions::default())
+        .unwrap_err();
+    assert!(matches!(err, StoreError::NoSyncBackups));
 }

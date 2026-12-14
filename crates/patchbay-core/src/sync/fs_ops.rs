@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use tempfile::NamedTempFile;
 
 use crate::error::{Result, StoreError};
-use crate::store::atomic::{copy_tree_safe, sync_dir};
+use crate::store::atomic::{copy_tree_safe, swap_dir_atomic, sync_dir};
 
 static TMP_LINK_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -134,12 +134,7 @@ pub(crate) fn atomic_replace_dir_in_parent(target: &Path, source_dir: &Path) -> 
 
     match fs::symlink_metadata(target) {
         Ok(meta) if meta.is_dir() => {
-            let old_slot = staging_parent.path().join("old");
-            fs::rename(target, &old_slot).map_err(|err| StoreError::io("rename", target, err))?;
-            if let Err(err) = fs::rename(&staged_dir, target) {
-                let _ = fs::rename(&old_slot, target);
-                return Err(StoreError::io("rename", target, err));
-            }
+            swap_dir_atomic(&staged_dir, target, staging_parent.path())?;
         }
         Ok(_) => {
             remove_file_or_symlink(target)?;

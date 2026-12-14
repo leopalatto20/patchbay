@@ -157,19 +157,21 @@ fn rollback_confirm_is_surface_scoped_and_selection_reconciles_on_filter() {
 
     // Arming the header rollback button disarms when switching to Backups tab.
     rt.click("rollback-last");
-    assert!(matches!(
-        rt.state.rollback_confirm,
-        RollbackConfirmState::ArmedHeaderLatest { .. }
-    ));
+    assert!(
+        rt.state
+            .rollback_confirm
+            .is_header_armed_for("20261209T180000Z-a1")
+    );
     rt.click("review-tab-backups");
     assert_eq!(rt.state.rollback_confirm, RollbackConfirmState::Idle);
 
     // Arming the latest backup card in Backups does NOT arm the header button.
     rt.click("backup-restore-20261209T180000Z-a1");
-    assert!(matches!(
-        rt.state.rollback_confirm,
-        RollbackConfirmState::ArmedBackupCard { .. }
-    ));
+    assert!(
+        rt.state
+            .rollback_confirm
+            .is_card_armed_for("20261209T180000Z-a1")
+    );
     assert!(exists(&rt, "backup-confirm-20261209T180000Z-a1"));
     assert!(exists(&rt, "rollback-last"));
     assert!(!exists(&rt, "rollback-last-confirm"));

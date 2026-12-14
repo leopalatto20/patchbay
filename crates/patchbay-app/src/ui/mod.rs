@@ -11,7 +11,7 @@ use rune::{ChromeInsets, Cx, El, col, el, row, text};
 use crate::state::{State, View};
 use crate::worker::Notice;
 use widgets::{
-    BODY, ButtonKind, LABEL, MONO_SMALL, Palette, SECTION, SMALL, TITLE, Tone, badge, button, pill,
+    BODY, Button, LABEL, MONO_SMALL, Palette, SECTION, SMALL, TITLE, Tone, badge, pill,
 };
 
 pub const TOP_BAR_HEIGHT: f32 = 36.0;
@@ -297,25 +297,10 @@ pub(crate) fn header(p: &Palette, title: &str, actions: El) -> El {
 pub(crate) fn sync_cta(s: &State, p: &Palette) -> El {
     let pending = s.snapshot.review.pending();
     if pending > 0 {
-        button(
-            p,
-            "goto-review",
-            format!("Review & Sync ({pending})"),
-            ButtonKind::Primary,
-            false,
-            true,
-            |s: &mut State| s.set_view(View::Review),
-        )
+        Button::primary("goto-review", format!("Review & Sync ({pending})"))
+            .build(p, |s: &mut State| s.set_view(View::Review))
     } else {
-        button(
-            p,
-            "goto-review",
-            "Synced ✓",
-            ButtonKind::Default,
-            false,
-            true,
-            |s: &mut State| s.set_view(View::Review),
-        )
+        Button::new("goto-review", "Synced ✓").build(p, |s: &mut State| s.set_view(View::Review))
     }
 }
 

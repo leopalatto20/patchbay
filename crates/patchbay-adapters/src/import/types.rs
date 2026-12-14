@@ -78,6 +78,9 @@ pub enum ImportError {
 
     #[error("{kind} `{slug}` already exists in canonical store")]
     AlreadyExists { kind: ResourceKind, slug: Slug },
+
+    #[error("{kind} `{slug}` was not found in discovery report")]
+    NotFound { kind: ResourceKind, slug: Slug },
 }
 
 /// Reason an item was skipped during import.

@@ -12,11 +12,7 @@ mod review;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use patchbay_adapters::DiscoveryReport;
-use patchbay_core::{
-    AgentId, PathContext, ResourceKind, Slug, StoreSnapshot, SyncBackupSummary, SyncPlan,
-    SyncStrategy,
-};
+use patchbay_core::{AgentId, ResourceKind, Slug, SyncOpCategory, SyncStrategy};
 
 pub use build::build_snapshot;
 pub use preview::{render_live_kiro_files, render_live_single_file};
@@ -175,8 +171,6 @@ pub struct PromptCard {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnmanagedSteeringFile {
     pub filename: String,
-    pub path: String,
-    pub bytes: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -199,13 +193,6 @@ impl Default for PromptTargets {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OpClass {
-    Create,
-    Update,
-    Remove,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiffKind {
     Hunk,
     Context,
@@ -225,8 +212,6 @@ pub struct DiffRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DiffPayload {
     File {
-        additions: usize,
-        deletions: usize,
         rows: Vec<DiffRow>,
     },
     Symlink {
@@ -239,8 +224,6 @@ pub enum DiffPayload {
         added_files: Vec<String>,
         removed_files: Vec<String>,
         modified_files: Vec<String>,
-        skill_md_additions: usize,
-        skill_md_deletions: usize,
         skill_md_rows: Vec<DiffRow>,
     },
     Summary(String),
@@ -250,7 +233,7 @@ pub enum DiffPayload {
 pub struct OpRow {
     pub key: String,
     pub tag: &'static str,
-    pub class: OpClass,
+    pub class: SyncOpCategory,
     pub agent: AgentId,
     pub resource_kind: ResourceKind,
     pub title: String,
@@ -307,7 +290,6 @@ impl ReviewModel {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KiroPreviewFile {
     pub slug: Slug,
-    pub title: String,
     pub filename: String,
     pub rendered: String,
     pub bytes: usize,
@@ -336,7 +318,6 @@ pub struct AppSnapshot {
     pub gemini_cap: usize,
     pub review: ReviewModel,
     pub backups: Vec<BackupCard>,
-    pub latest_backup: Option<String>,
 }
 
 impl AppSnapshot {
@@ -346,6 +327,10 @@ impl AppSnapshot {
 
     pub fn agent(&self, agent: AgentId) -> Option<&AgentStatus> {
         self.agents.iter().find(|a| a.agent == agent)
+    }
+
+    pub fn latest_backup(&self) -> Option<&str> {
+        self.backups.first().map(|b| b.snapshot_id.as_str())
     }
 
     pub fn one_click_imports(&self) -> usize {
@@ -406,14 +391,4 @@ impl PromptBaselines {
             AgentId::Kiro => None,
         }
     }
-}
-
-/// Inputs gathered by the worker for one snapshot.
-pub struct BuildInput<'a> {
-    pub ctx: &'a PathContext,
-    pub store: &'a StoreSnapshot,
-    pub report: &'a DiscoveryReport,
-    pub plan: &'a SyncPlan,
-    pub plan_id: u64,
-    pub backups: &'a [SyncBackupSummary],
 }

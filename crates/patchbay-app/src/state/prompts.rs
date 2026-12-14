@@ -23,6 +23,23 @@ pub enum PromptSaveRollback {
     Editing { loaded_markdown: String },
 }
 
+impl PromptSaveRollback {
+    fn restore(self, slug: Slug, body_input: TextEdit) -> PromptEditorState {
+        match self {
+            PromptSaveRollback::Creating { slug_input } => PromptEditorState::Creating {
+                slug_input,
+                body_input,
+            },
+            PromptSaveRollback::Editing { loaded_markdown } => PromptEditorState::Editing {
+                slug,
+                body_input,
+                loaded_markdown,
+                delete: DeleteConfirmation::Idle,
+            },
+        }
+    }
+}
+
 /// Explicit state machine for the System Prompts editor pane.
 #[derive(Debug, Clone, Default)]
 pub enum PromptEditorState {
@@ -44,6 +61,24 @@ pub enum PromptEditorState {
         body_input: TextEdit,
         rollback: PromptSaveRollback,
     },
+}
+
+impl PromptEditorState {
+    fn editing(slug: Slug, raw: &str) -> Self {
+        Self::Editing {
+            slug,
+            body_input: TextEdit::new(raw),
+            loaded_markdown: raw.to_owned(),
+            delete: DeleteConfirmation::Idle,
+        }
+    }
+
+    fn first_or_empty(prompts: &[PromptCard]) -> Self {
+        match prompts.first() {
+            Some(first) => Self::editing(first.slug.clone(), &first.raw_markdown),
+            None => Self::Empty,
+        }
+    }
 }
 
 /// Encapsulates [`PromptEditorState`] with panic-free `TextEdit` lenses for Rune's `on_edit`.
@@ -152,6 +187,181 @@ impl PromptEditor {
         }
     }
 
+    pub fn select(&mut self, prompts: &[PromptCard], slug: Slug) {
+        if let Some(card) = prompts.iter().find(|p| p.slug == slug) {
+            self.state = PromptEditorState::editing(slug, &card.raw_markdown);
+        }
+    }
+
+    pub fn start_new(&mut self) {
+        self.state = PromptEditorState::Creating {
+            slug_input: Box::new(TextEdit::new("")),
+            body_input: TextEdit::new(""),
+        };
+    }
+
+    pub fn cancel_or_revert(&mut self, prompts: &[PromptCard]) {
+        match &mut self.state {
+            PromptEditorState::Creating { .. } => {
+                self.state = PromptEditorState::first_or_empty(prompts);
+            }
+            PromptEditorState::Editing {
+                body_input,
+                loaded_markdown,
+                delete,
+                ..
+            } => {
+                *body_input = TextEdit::new(loaded_markdown.as_str());
+                *delete = DeleteConfirmation::Idle;
+            }
+            PromptEditorState::Empty | PromptEditorState::Saving { .. } => {}
+        }
+    }
+
+    /// Arms deletion on the first call, returning `Some(slug)` to confirm deletion on the second.
+    pub fn arm_or_confirm_delete(&mut self) -> Option<Slug> {
+        let PromptEditorState::Editing { slug, delete, .. } = &mut self.state else {
+            return None;
+        };
+        match *delete {
+            DeleteConfirmation::Idle => {
+                *delete = DeleteConfirmation::Armed;
+                None
+            }
+            DeleteConfirmation::Armed => {
+                *delete = DeleteConfirmation::Idle;
+                Some(slug.clone())
+            }
+        }
+    }
+
+    /// Transitions an editable draft through `dispatch`, entering `Saving` when connected
+    /// or committing directly to `Editing` in detached fixture mode. Restores the prior draft
+    /// if `dispatch` fails.
+    pub fn save_with(
+        &mut self,
+        is_connected: bool,
+        dispatch: impl FnOnce(Slug, String) -> Option<u64>,
+    ) {
+        let prev = std::mem::take(&mut self.state);
+        let (slug, body_input, rollback) = match prev {
+            PromptEditorState::Creating {
+                slug_input,
+                body_input,
+            } => match normalize_slug(slug_input.text.trim()) {
+                Some(slug) => (slug, body_input, PromptSaveRollback::Creating { slug_input }),
+                None => {
+                    self.state = PromptEditorState::Creating {
+                        slug_input,
+                        body_input,
+                    };
+                    return;
+                }
+            },
+            PromptEditorState::Editing {
+                slug,
+                body_input,
+                loaded_markdown,
+                ..
+            } => (
+                slug,
+                body_input,
+                PromptSaveRollback::Editing { loaded_markdown },
+            ),
+            other => {
+                self.state = other;
+                return;
+            }
+        };
+
+        let markdown = body_input.text.clone();
+        let Some(seq) = dispatch(slug.clone(), markdown.clone()) else {
+            self.state = rollback.restore(slug, body_input);
+            return;
+        };
+
+        self.state = if is_connected {
+            PromptEditorState::Saving {
+                seq,
+                slug,
+                body_input,
+                rollback,
+            }
+        } else {
+            PromptEditorState::Editing {
+                slug,
+                body_input,
+                loaded_markdown: markdown,
+                delete: DeleteConfirmation::Idle,
+            }
+        };
+    }
+
+    pub fn reconcile_snapshot(
+        &mut self,
+        prompts: &[PromptCard],
+        finished_seq: Option<u64>,
+        had_error: bool,
+    ) {
+        let prev = std::mem::take(&mut self.state);
+        self.state = match prev {
+            PromptEditorState::Creating {
+                slug_input,
+                body_input,
+            } => PromptEditorState::Creating {
+                slug_input,
+                body_input,
+            },
+            PromptEditorState::Saving {
+                seq,
+                slug,
+                body_input,
+                rollback,
+            } => {
+                if finished_seq.is_none_or(|done| done < seq) {
+                    PromptEditorState::Saving {
+                        seq,
+                        slug,
+                        body_input,
+                        rollback,
+                    }
+                } else if !had_error
+                    && let Some(card) = prompts.iter().find(|p| p.slug == slug)
+                {
+                    PromptEditorState::editing(slug, &card.raw_markdown)
+                } else {
+                    rollback.restore(slug, body_input)
+                }
+            }
+            PromptEditorState::Editing {
+                slug,
+                mut body_input,
+                mut loaded_markdown,
+                ..
+            } => {
+                if let Some(card) = prompts.iter().find(|p| p.slug == slug) {
+                    if body_input.text == loaded_markdown {
+                        if loaded_markdown != card.raw_markdown {
+                            body_input = TextEdit::new(&card.raw_markdown);
+                            loaded_markdown = card.raw_markdown.clone();
+                        }
+                    } else if body_input.text == card.raw_markdown {
+                        loaded_markdown = card.raw_markdown.clone();
+                    }
+                    PromptEditorState::Editing {
+                        slug,
+                        body_input,
+                        loaded_markdown,
+                        delete: DeleteConfirmation::Idle,
+                    }
+                } else {
+                    PromptEditorState::first_or_empty(prompts)
+                }
+            }
+            PromptEditorState::Empty => PromptEditorState::first_or_empty(prompts),
+        };
+    }
+
     pub fn abort_saving_on_disconnect(&mut self) {
         let prev = std::mem::take(&mut self.state);
         self.state = match prev {
@@ -160,18 +370,7 @@ impl PromptEditor {
                 body_input,
                 rollback,
                 ..
-            } => match rollback {
-                PromptSaveRollback::Creating { slug_input } => PromptEditorState::Creating {
-                    slug_input,
-                    body_input,
-                },
-                PromptSaveRollback::Editing { loaded_markdown } => PromptEditorState::Editing {
-                    slug,
-                    body_input,
-                    loaded_markdown,
-                    delete: DeleteConfirmation::Idle,
-                },
-            },
+            } => rollback.restore(slug, body_input),
             other => other,
         };
     }
@@ -218,143 +417,32 @@ impl State {
     }
 
     pub fn select_prompt(&mut self, slug: Slug) {
-        if let Some(card) = self.snapshot.prompts.iter().find(|p| p.slug == slug) {
-            let raw = card.raw_markdown.clone();
-            self.prompt_editor.state = PromptEditorState::Editing {
-                slug,
-                body_input: TextEdit::new(&raw),
-                loaded_markdown: raw,
-                delete: DeleteConfirmation::Idle,
-            };
-        }
+        self.prompt_editor.select(&self.snapshot.prompts, slug);
     }
 
     pub fn start_new_prompt(&mut self) {
-        self.prompt_editor.state = PromptEditorState::Creating {
-            slug_input: Box::new(TextEdit::new("")),
-            body_input: TextEdit::new(""),
-        };
+        self.prompt_editor.start_new();
         self.prompt_pane = PromptPane::Editor;
     }
 
     pub fn cancel_or_revert_prompt(&mut self) {
-        match &mut self.prompt_editor.state {
-            PromptEditorState::Creating { .. } => {
-                self.prompt_editor.state = PromptEditorState::Empty;
-                self.sync_prompt_editor_with_snapshot(None, false);
-            }
-            PromptEditorState::Editing {
-                body_input,
-                loaded_markdown,
-                delete,
-                ..
-            } => {
-                *body_input = TextEdit::new(loaded_markdown.as_str());
-                *delete = DeleteConfirmation::Idle;
-            }
-            PromptEditorState::Empty | PromptEditorState::Saving { .. } => {}
-        }
+        self.prompt_editor.cancel_or_revert(&self.snapshot.prompts);
     }
 
     pub fn save_current_prompt(&mut self) {
         if !self.can_save_prompt() {
             return;
         }
-        let prev = std::mem::take(&mut self.prompt_editor.state);
-        match prev {
-            PromptEditorState::Creating {
-                slug_input,
-                body_input,
-            } => {
-                let Some(slug) = normalize_slug(slug_input.text.trim()) else {
-                    self.prompt_editor.state = PromptEditorState::Creating {
-                        slug_input,
-                        body_input,
-                    };
-                    return;
-                };
-                let markdown = body_input.text.clone();
-                let Some(seq) = self.send(Command::SavePrompt {
-                    slug: slug.clone(),
-                    markdown: markdown.clone(),
-                }) else {
-                    self.prompt_editor.state = PromptEditorState::Creating {
-                        slug_input,
-                        body_input,
-                    };
-                    return;
-                };
-                if matches!(self.worker, WorkerConnection::Connected { .. }) {
-                    self.prompt_editor.state = PromptEditorState::Saving {
-                        seq,
-                        slug,
-                        body_input,
-                        rollback: PromptSaveRollback::Creating { slug_input },
-                    };
-                } else {
-                    self.prompt_editor.state = PromptEditorState::Editing {
-                        slug,
-                        body_input,
-                        loaded_markdown: markdown,
-                        delete: DeleteConfirmation::Idle,
-                    };
-                }
-            }
-            PromptEditorState::Editing {
-                slug,
-                body_input,
-                loaded_markdown,
-                ..
-            } => {
-                let markdown = body_input.text.clone();
-                let Some(seq) = self.send(Command::SavePrompt {
-                    slug: slug.clone(),
-                    markdown: markdown.clone(),
-                }) else {
-                    self.prompt_editor.state = PromptEditorState::Editing {
-                        slug,
-                        body_input,
-                        loaded_markdown,
-                        delete: DeleteConfirmation::Idle,
-                    };
-                    return;
-                };
-                if matches!(self.worker, WorkerConnection::Connected { .. }) {
-                    self.prompt_editor.state = PromptEditorState::Saving {
-                        seq,
-                        slug,
-                        body_input,
-                        rollback: PromptSaveRollback::Editing { loaded_markdown },
-                    };
-                } else {
-                    self.prompt_editor.state = PromptEditorState::Editing {
-                        slug,
-                        body_input,
-                        loaded_markdown: markdown,
-                        delete: DeleteConfirmation::Idle,
-                    };
-                }
-            }
-            other => {
-                self.prompt_editor.state = other;
-            }
-        }
+        let is_connected = matches!(self.worker, WorkerConnection::Connected { .. });
+        let mut editor = std::mem::take(&mut self.prompt_editor);
+        editor.save_with(is_connected, |slug, markdown| {
+            self.send(Command::SavePrompt { slug, markdown })
+        });
+        self.prompt_editor = editor;
     }
 
     pub fn request_or_confirm_delete_prompt(&mut self) {
-        let mut to_delete: Option<Slug> = None;
-        if let PromptEditorState::Editing { slug, delete, .. } = &mut self.prompt_editor.state {
-            match *delete {
-                DeleteConfirmation::Idle => {
-                    *delete = DeleteConfirmation::Armed;
-                }
-                DeleteConfirmation::Armed => {
-                    *delete = DeleteConfirmation::Idle;
-                    to_delete = Some(slug.clone());
-                }
-            }
-        }
-        if let Some(slug) = to_delete
+        if let Some(slug) = self.prompt_editor.arm_or_confirm_delete()
             && !self.busy()
         {
             self.send(Command::DeletePrompt { slug });
@@ -409,113 +497,7 @@ impl State {
     }
 
     pub fn sync_prompt_editor_with_snapshot(&mut self, finished_seq: Option<u64>, had_error: bool) {
-        let prev = std::mem::take(&mut self.prompt_editor.state);
-        self.prompt_editor.state = match prev {
-            PromptEditorState::Creating {
-                slug_input,
-                body_input,
-            } => PromptEditorState::Creating {
-                slug_input,
-                body_input,
-            },
-            PromptEditorState::Saving {
-                seq,
-                slug,
-                body_input,
-                rollback,
-            } => {
-                if finished_seq.is_none_or(|done| done < seq) {
-                    PromptEditorState::Saving {
-                        seq,
-                        slug,
-                        body_input,
-                        rollback,
-                    }
-                } else if had_error {
-                    // Save failed on the worker: restore previous mode with user's draft intact.
-                    match rollback {
-                        PromptSaveRollback::Creating { slug_input } => {
-                            PromptEditorState::Creating {
-                                slug_input,
-                                body_input,
-                            }
-                        }
-                        PromptSaveRollback::Editing { loaded_markdown } => {
-                            PromptEditorState::Editing {
-                                slug,
-                                body_input,
-                                loaded_markdown,
-                                delete: DeleteConfirmation::Idle,
-                            }
-                        }
-                    }
-                } else if let Some(card) = self.snapshot.prompts.iter().find(|p| p.slug == slug) {
-                    let raw = card.raw_markdown.clone();
-                    PromptEditorState::Editing {
-                        slug,
-                        body_input: TextEdit::new(&raw),
-                        loaded_markdown: raw,
-                        delete: DeleteConfirmation::Idle,
-                    }
-                } else {
-                    match rollback {
-                        PromptSaveRollback::Creating { slug_input } => {
-                            PromptEditorState::Creating {
-                                slug_input,
-                                body_input,
-                            }
-                        }
-                        PromptSaveRollback::Editing { loaded_markdown } => {
-                            PromptEditorState::Editing {
-                                slug,
-                                body_input,
-                                loaded_markdown,
-                                delete: DeleteConfirmation::Idle,
-                            }
-                        }
-                    }
-                }
-            }
-            PromptEditorState::Editing {
-                slug,
-                mut body_input,
-                mut loaded_markdown,
-                ..
-            } => {
-                if let Some(card) = self.snapshot.prompts.iter().find(|p| p.slug == slug) {
-                    if body_input.text == loaded_markdown {
-                        if loaded_markdown != card.raw_markdown {
-                            body_input = TextEdit::new(&card.raw_markdown);
-                            loaded_markdown = card.raw_markdown.clone();
-                        }
-                    } else if body_input.text == card.raw_markdown {
-                        loaded_markdown = card.raw_markdown.clone();
-                    }
-                    PromptEditorState::Editing {
-                        slug,
-                        body_input,
-                        loaded_markdown,
-                        delete: DeleteConfirmation::Idle,
-                    }
-                } else {
-                    self.first_prompt_or_empty()
-                }
-            }
-            PromptEditorState::Empty => self.first_prompt_or_empty(),
-        };
-    }
-
-    fn first_prompt_or_empty(&self) -> PromptEditorState {
-        if let Some(first) = self.snapshot.prompts.first() {
-            let raw = first.raw_markdown.clone();
-            PromptEditorState::Editing {
-                slug: first.slug.clone(),
-                body_input: TextEdit::new(&raw),
-                loaded_markdown: raw,
-                delete: DeleteConfirmation::Idle,
-            }
-        } else {
-            PromptEditorState::Empty
-        }
+        self.prompt_editor
+            .reconcile_snapshot(&self.snapshot.prompts, finished_seq, had_error);
     }
 }

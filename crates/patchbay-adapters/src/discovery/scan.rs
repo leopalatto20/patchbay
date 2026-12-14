@@ -12,12 +12,24 @@ use crate::discovery::types::{
 };
 use crate::fs_inspect::{EntryLinkKind, ManagedTargetSet, Ownership, inspect_path};
 
+/// Immutable filesystem context threaded through read-only discovery scans.
+#[derive(Clone, Copy)]
+pub(crate) struct ScanCtx<'a> {
+    pub ctx: &'a PathContext,
+    pub managed: &'a ManagedTargetSet,
+}
+
+impl<'a> ScanCtx<'a> {
+    pub(crate) fn new(ctx: &'a PathContext, managed: &'a ManagedTargetSet) -> Self {
+        Self { ctx, managed }
+    }
+}
+
 /// Scans a single `skills/` directory (agent or shared pool) without mutating anything.
 pub(crate) fn scan_skills_dir(
     skills_dir: &Path,
     source: DiscoverySource,
-    ctx: &PathContext,
-    managed: &ManagedTargetSet,
+    scan: ScanCtx<'_>,
 ) -> (Vec<DiscoveredSkill>, Vec<DiscoveryDiagnostic>) {
     let mut skills = Vec::new();
     let mut warnings = Vec::new();
@@ -27,7 +39,7 @@ pub(crate) fn scan_skills_dir(
     };
 
     for (raw_name, path) in dir_entries {
-        if let Some(skill) = inspect_skill_entry(&path, raw_name, source, ctx, managed) {
+        if let Some(skill) = inspect_skill_entry(&path, raw_name, source, scan) {
             skills.push(skill);
         }
     }
@@ -40,10 +52,9 @@ fn inspect_skill_entry(
     path: &Path,
     raw_name: String,
     source: DiscoverySource,
-    ctx: &PathContext,
-    managed: &ManagedTargetSet,
+    scan: ScanCtx<'_>,
 ) -> Option<DiscoveredSkill> {
-    let inspected = match inspect_path(path, ctx, managed) {
+    let inspected = match inspect_path(path, scan.ctx, scan.managed) {
         Ok(i) => i,
         Err(err) => {
             return Some(DiscoveredSkill {
@@ -197,10 +208,9 @@ pub(crate) fn inspect_prompt_file(
     raw_name: String,
     suggested_slug: Option<Slug>,
     max_bytes: Option<usize>,
-    ctx: &PathContext,
-    managed: &ManagedTargetSet,
+    scan: ScanCtx<'_>,
 ) -> Option<DiscoveredPrompt> {
-    let inspected = match inspect_path(path, ctx, managed) {
+    let inspected = match inspect_path(path, scan.ctx, scan.managed) {
         Ok(i) => i,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return None,
         Err(err) => {
@@ -337,8 +347,7 @@ pub(crate) fn scan_prompts_dir(
     agent: AgentId,
     name_prefix: Option<&str>,
     max_bytes: Option<usize>,
-    ctx: &PathContext,
-    managed: &ManagedTargetSet,
+    scan: ScanCtx<'_>,
 ) -> (Vec<DiscoveredPrompt>, Vec<DiscoveryDiagnostic>) {
     let mut prompts = Vec::new();
     let mut warnings = Vec::new();
@@ -367,7 +376,7 @@ pub(crate) fn scan_prompts_dir(
         };
 
         if let Some(prompt) =
-            inspect_prompt_file(&path, agent, raw_name, suggested_slug, max_bytes, ctx, managed)
+            inspect_prompt_file(&path, agent, raw_name, suggested_slug, max_bytes, scan)
         {
             prompts.push(prompt);
         }

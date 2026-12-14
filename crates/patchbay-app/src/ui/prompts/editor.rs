@@ -3,7 +3,7 @@ use rune::{El, ScrollSpec, col, row, text, text_input};
 use crate::state::{DeleteConfirmation, PromptEditorState, State};
 use crate::ui::prompts::format_kb;
 use crate::ui::widgets::{
-    ButtonKind, MONO, NAME, Palette, Tone, button, empty_state, pill, slug_chip,
+    Button, ButtonKind, MONO, NAME, Palette, Tone, empty_state, pill, slug_chip,
 };
 
 pub(super) fn editor_actions(s: &State, p: &Palette) -> El {
@@ -11,76 +11,62 @@ pub(super) fn editor_actions(s: &State, p: &Palette) -> El {
     match s.prompt_editor.state() {
         PromptEditorState::Empty => actions,
         PromptEditorState::Creating { .. } => {
-            actions = actions.child(button(
-                p,
-                "prompt-revert",
-                "Cancel",
-                ButtonKind::Default,
-                true,
-                !s.busy(),
-                |s: &mut State| s.cancel_or_revert_prompt(),
-            ));
-            actions.child(button(
-                p,
-                "prompt-save",
-                "Create",
-                ButtonKind::Primary,
-                true,
-                s.can_save_prompt(),
-                |s: &mut State| s.save_current_prompt(),
-            ))
+            actions = actions.child(
+                Button::new("prompt-revert", "Cancel")
+                    .small()
+                    .enabled(!s.busy())
+                    .build(p, |s: &mut State| s.cancel_or_revert_prompt()),
+            );
+            actions.child(
+                Button::primary("prompt-save", "Create")
+                    .small()
+                    .enabled(s.can_save_prompt())
+                    .build(p, |s: &mut State| s.save_current_prompt()),
+            )
         }
         PromptEditorState::Editing { delete, .. } => {
             if s.prompt_editor_dirty() {
-                actions = actions.child(button(
-                    p,
-                    "prompt-revert",
-                    "Revert",
-                    ButtonKind::Default,
-                    true,
-                    !s.busy(),
-                    |s: &mut State| s.cancel_or_revert_prompt(),
-                ));
+                actions = actions.child(
+                    Button::new("prompt-revert", "Revert")
+                        .small()
+                        .enabled(!s.busy())
+                        .build(p, |s: &mut State| s.cancel_or_revert_prompt()),
+                );
             }
 
             let confirming = *delete == DeleteConfirmation::Armed;
-            actions = actions.child(button(
-                p,
-                "prompt-delete",
-                if confirming {
-                    "Confirm delete"
-                } else {
-                    "Delete"
-                },
-                if confirming {
+            actions = actions.child(
+                Button::new(
+                    "prompt-delete",
+                    if confirming {
+                        "Confirm delete"
+                    } else {
+                        "Delete"
+                    },
+                )
+                .kind(if confirming {
                     ButtonKind::Danger
                 } else {
                     ButtonKind::Default
-                },
-                true,
-                !s.busy(),
-                |s: &mut State| s.request_or_confirm_delete_prompt(),
-            ));
+                })
+                .small()
+                .enabled(!s.busy())
+                .build(p, |s: &mut State| s.request_or_confirm_delete_prompt()),
+            );
 
-            actions.child(button(
-                p,
-                "prompt-save",
-                "Save",
-                ButtonKind::Primary,
-                true,
-                s.can_save_prompt(),
-                |s: &mut State| s.save_current_prompt(),
-            ))
+            actions.child(
+                Button::primary("prompt-save", "Save")
+                    .small()
+                    .enabled(s.can_save_prompt())
+                    .build(p, |s: &mut State| s.save_current_prompt()),
+            )
         }
-        PromptEditorState::Saving { .. } => actions.child(button(
-            p,
-            "prompt-save",
-            "Saving…",
-            ButtonKind::Primary,
-            true,
-            false,
-            |_: &mut State| {},
-        )),
+        PromptEditorState::Saving { .. } => actions.child(
+            Button::primary("prompt-save", "Saving…")
+                .small()
+                .enabled(false)
+                .build(p, |_: &mut State| {}),
+        ),
     }
 }
 

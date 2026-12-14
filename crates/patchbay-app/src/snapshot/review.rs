@@ -6,7 +6,7 @@ use patchbay_core::{
 };
 
 use crate::snapshot::build::tilde;
-use crate::snapshot::{ConflictRow, DiffKind, DiffPayload, DiffRow, OpClass, OpRow, ReviewModel};
+use crate::snapshot::{ConflictRow, DiffKind, DiffPayload, DiffRow, OpRow, ReviewModel};
 
 const DIFF_MAX_LINES: usize = 80;
 
@@ -16,18 +16,17 @@ pub(super) fn review_model(
     plan: &SyncPlan,
     plan_id: u64,
 ) -> ReviewModel {
+    let counts = plan.op_counts();
     let mut model = ReviewModel {
         plan_id,
+        creates: counts.creates,
+        updates: counts.updates,
+        removes: counts.removals,
         unchanged: plan.unchanged_count,
         ..ReviewModel::default()
     };
     for op in &plan.ops {
-        let class = op_class(&op.kind);
-        match class {
-            OpClass::Create => model.creates += 1,
-            OpClass::Update => model.updates += 1,
-            OpClass::Remove => model.removes += 1,
-        }
+        let class = op.category();
         let note = match op.origin {
             SyncOpOrigin::AdoptUnmanaged => Some("adopts existing"),
             SyncOpOrigin::OverwriteDrift => Some("drifted"),
@@ -75,21 +74,6 @@ pub(super) fn review_model(
     model
 }
 
-pub(super) fn op_class(kind: &SyncOpKind) -> OpClass {
-    match kind {
-        SyncOpKind::CreateFile { .. }
-        | SyncOpKind::CreateSymlink { .. }
-        | SyncOpKind::CreateDirCopy { .. } => OpClass::Create,
-        SyncOpKind::RemoveFile { .. }
-        | SyncOpKind::RemoveSymlink { .. }
-        | SyncOpKind::RemoveDirCopy { .. } => OpClass::Remove,
-        SyncOpKind::UpdateFile { .. }
-        | SyncOpKind::UpdateSymlink { .. }
-        | SyncOpKind::UpdateDirCopy { .. }
-        | SyncOpKind::ReplaceEntry { .. } => OpClass::Update,
-    }
-}
-
 fn op_tag(kind: &SyncOpKind) -> &'static str {
     match kind {
         SyncOpKind::CreateFile { .. } => "CREATE FILE",
@@ -125,15 +109,7 @@ fn diff_payload(ctx: &PathContext, diff: &TargetDiff) -> (DiffPayload, usize, us
             let mut rows = Vec::new();
             push_file_diff(&mut rows, file);
             truncate_diff_rows(&mut rows);
-            (
-                DiffPayload::File {
-                    additions: file.additions,
-                    deletions: file.deletions,
-                    rows,
-                },
-                file.additions,
-                file.deletions,
-            )
+            (DiffPayload::File { rows }, file.additions, file.deletions)
         }
         TargetDiff::Symlink {
             path,
@@ -185,8 +161,6 @@ fn diff_payload(ctx: &PathContext, diff: &TargetDiff) -> (DiffPayload, usize, us
                         .iter()
                         .map(|f| f.display().to_string())
                         .collect(),
-                    skill_md_additions,
-                    skill_md_deletions,
                     skill_md_rows,
                 },
                 additions,

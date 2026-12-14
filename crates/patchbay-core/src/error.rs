@@ -134,6 +134,9 @@ pub enum StoreError {
     #[error("sync backup snapshot `{snapshot_id}` not found")]
     SyncBackupNotFound { snapshot_id: String },
 
+    #[error("no sync backup snapshots found to roll back")]
+    NoSyncBackups,
+
     #[error("rollback blocked: {count} target(s) were modified after snapshot `{snapshot_id}` (pass force=true to override)")]
     RollbackDrift { snapshot_id: String, count: usize },
 }

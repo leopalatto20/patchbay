@@ -5,12 +5,12 @@ mod backups;
 mod changes;
 mod diff;
 
-use patchbay_core::AgentId;
+use patchbay_core::{AgentId, SyncOpCategory};
 use rune::{Color, El, col, row, text};
 
-use crate::snapshot::{OpClass, agent_short};
+use crate::snapshot::agent_short;
 use crate::state::{ReviewPane, State};
-use crate::ui::widgets::{ButtonKind, MONO_TAG, Palette, SMALL, TINY, Tone, button, dot, pill};
+use crate::ui::widgets::{Button, MONO_TAG, Palette, SMALL, TINY, Tone, dot, pill};
 use crate::ui::{header, header_area};
 use crate::worker::{Activity, Command};
 
@@ -42,67 +42,64 @@ fn header_section(s: &State, p: &Palette) -> El {
     actions = actions.child(pane_switcher(s, p));
 
     // Rescan button
-    actions = actions.child(button(
-        p,
-        "review-rescan",
-        if active == Some(Activity::Scanning) {
-            "Scanning…"
-        } else {
-            "Rescan"
-        },
-        ButtonKind::Default,
-        false,
-        !busy,
-        |s: &mut State| {
+    actions = actions.child(
+        Button::new(
+            "review-rescan",
+            if active == Some(Activity::Scanning) {
+                "Scanning…"
+            } else {
+                "Rescan"
+            },
+        )
+        .enabled(!busy)
+        .build(p, |s: &mut State| {
             if !s.busy() {
                 s.send(Command::Rescan);
             }
-        },
-    ));
+        }),
+    );
 
     // Quick rollback for the latest backup (with inline two-step confirmation).
-    if let Some(latest_id) = s.snapshot.latest_backup.clone() {
+    if let Some(latest_id) = s.snapshot.latest_backup().map(str::to_owned) {
         let confirming = s.rollback_confirm.is_header_armed_for(&latest_id);
         if confirming {
             let confirm_id = latest_id.clone();
             actions = actions
-                .child(button(
-                    p,
-                    "rollback-last-cancel",
-                    "Cancel",
-                    ButtonKind::Default,
-                    false,
-                    !busy,
-                    |s: &mut State| s.cancel_rollback_confirm(),
-                ))
-                .child(button(
-                    p,
-                    "rollback-last-confirm",
+                .child(
+                    Button::new("rollback-last-cancel", "Cancel")
+                        .enabled(!busy)
+                        .build(p, |s: &mut State| s.cancel_rollback_confirm()),
+                )
+                .child(
+                    Button::danger(
+                        "rollback-last-confirm",
+                        if active == Some(Activity::RollingBack) {
+                            "Rolling back…"
+                        } else {
+                            "Confirm rollback"
+                        },
+                    )
+                    .enabled(!busy)
+                    .build(p, move |s: &mut State| {
+                        s.request_or_confirm_header_rollback(confirm_id.clone())
+                    }),
+                );
+        } else {
+            let arm_id = latest_id.clone();
+            actions = actions.child(
+                Button::new(
+                    "rollback-last",
                     if active == Some(Activity::RollingBack) {
                         "Rolling back…"
                     } else {
-                        "Confirm rollback"
+                        "Rollback last"
                     },
-                    ButtonKind::Danger,
-                    false,
-                    !busy,
-                    move |s: &mut State| s.request_or_confirm_header_rollback(confirm_id.clone()),
-                ));
-        } else {
-            let arm_id = latest_id.clone();
-            actions = actions.child(button(
-                p,
-                "rollback-last",
-                if active == Some(Activity::RollingBack) {
-                    "Rolling back…"
-                } else {
-                    "Rollback last"
-                },
-                ButtonKind::Default,
-                false,
-                !busy,
-                move |s: &mut State| s.request_or_confirm_header_rollback(arm_id.clone()),
-            ));
+                )
+                .enabled(!busy)
+                .build(p, move |s: &mut State| {
+                    s.request_or_confirm_header_rollback(arm_id.clone())
+                }),
+            );
         }
     }
 
@@ -121,19 +118,15 @@ fn header_section(s: &State, p: &Palette) -> El {
     };
     let can_apply = n > 0 && review.conflicts.is_empty() && !busy;
     let expected_plan_id = review.plan_id;
-    actions = actions.child(button(
-        p,
-        "apply-sync",
-        apply_label,
-        ButtonKind::Primary,
-        false,
-        can_apply,
-        move |s: &mut State| {
-            if !s.busy() {
-                s.send(Command::ApplySync { expected_plan_id });
-            }
-        },
-    ));
+    actions = actions.child(
+        Button::primary("apply-sync", apply_label)
+            .enabled(can_apply)
+            .build(p, move |s: &mut State| {
+                if !s.busy() {
+                    s.send(Command::ApplySync { expected_plan_id });
+                }
+            }),
+    );
 
     let mut head = header_area(p).child(header(p, "Review & Sync", actions));
 
@@ -348,11 +341,11 @@ fn agent_filter_pill(
     )
 }
 
-pub(super) fn tag(p: &Palette, label: &str, class: Option<OpClass>) -> El {
+pub(super) fn tag(p: &Palette, label: &str, class: Option<SyncOpCategory>) -> El {
     let color = match class {
-        Some(OpClass::Create) => p.success,
-        Some(OpClass::Update) => p.warning,
-        Some(OpClass::Remove) | None => p.destructive,
+        Some(SyncOpCategory::Create) => p.success,
+        Some(SyncOpCategory::Update) => p.warning,
+        Some(SyncOpCategory::Remove) | None => p.destructive,
     };
     row()
         .px(6.0)
