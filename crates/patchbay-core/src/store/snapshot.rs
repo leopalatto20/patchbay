@@ -9,7 +9,6 @@ use crate::paths::ScopeLayout;
 use crate::prompt::{PromptModule, parse_prompt_md};
 use crate::skill::{Skill, SkillMeta, parse_skill_md};
 use crate::slug::Slug;
-use crate::store::atomic::acquire_shared_lock;
 use crate::store::schema::Catalog;
 use crate::store::{PatchbayStore, read_dir_sorted};
 
@@ -21,15 +20,18 @@ impl PatchbayStore {
     ///   aborting the entire snapshot.
     /// - Corrupt `config.toml` or `catalog.toml` returns a hard `StoreError`.
     pub fn snapshot(&self, scope: &Scope) -> Result<StoreSnapshot> {
-        let scope_layout = self.layout.scope_layout(scope)?;
-        let _lock = acquire_shared_lock(&self.layout.lock_file())?;
-        self.snapshot_locked(scope, &scope_layout)
+        self.with_scope_read(scope, |scope_layout, catalog| {
+            self.snapshot_locked(scope, scope_layout, catalog)
+        })
     }
 
-    fn snapshot_locked(&self, scope: &Scope, scope_layout: &ScopeLayout) -> Result<StoreSnapshot> {
+    fn snapshot_locked(
+        &self,
+        scope: &Scope,
+        scope_layout: &ScopeLayout,
+        catalog: &Catalog,
+    ) -> Result<StoreSnapshot> {
         let settings = self.read_settings_unchecked()?;
-        self.verify_scope_if_exists(scope_layout)?;
-        let catalog = self.read_catalog_unchecked(scope_layout)?;
 
         let mut diagnostics = Vec::new();
         let mut skills = Vec::new();
@@ -37,7 +39,7 @@ impl PatchbayStore {
 
         self.scan_skills(
             scope_layout,
-            &catalog,
+            catalog,
             &mut skills,
             &mut seen_skill_slugs,
             &mut diagnostics,
@@ -60,7 +62,7 @@ impl PatchbayStore {
 
         self.scan_prompts(
             scope_layout,
-            &catalog,
+            catalog,
             &mut prompts,
             &mut seen_prompt_slugs,
             &mut diagnostics,
@@ -92,30 +94,18 @@ impl PatchbayStore {
         })
     }
 
-    pub fn list_skills(&self, scope: &Scope) -> Result<Vec<Skill>> {
-        Ok(self.snapshot(scope)?.skills)
-    }
-
     /// Loads a single skill strictly (returns `StoreError` if missing, symlinked, or malformed).
     pub fn load_skill(&self, scope: &Scope, slug: &Slug) -> Result<Skill> {
-        let scope_layout = self.layout.scope_layout(scope)?;
-        let _lock = acquire_shared_lock(&self.layout.lock_file())?;
-        self.verify_scope_if_exists(&scope_layout)?;
-        let catalog = self.read_catalog_unchecked(&scope_layout)?;
-        self.load_skill_unchecked(&scope_layout, &catalog, slug)
-    }
-
-    pub fn list_prompts(&self, scope: &Scope) -> Result<Vec<PromptModule>> {
-        Ok(self.snapshot(scope)?.prompts)
+        self.with_scope_read(scope, |scope_layout, catalog| {
+            self.load_skill_unchecked(scope_layout, catalog, slug)
+        })
     }
 
     /// Loads a single prompt module strictly (returns `StoreError` if missing, symlinked, or malformed).
     pub fn load_prompt(&self, scope: &Scope, slug: &Slug) -> Result<PromptModule> {
-        let scope_layout = self.layout.scope_layout(scope)?;
-        let _lock = acquire_shared_lock(&self.layout.lock_file())?;
-        self.verify_scope_if_exists(&scope_layout)?;
-        let catalog = self.read_catalog_unchecked(&scope_layout)?;
-        self.load_prompt_unchecked(&scope_layout, &catalog, slug)
+        self.with_scope_read(scope, |scope_layout, catalog| {
+            self.load_prompt_unchecked(scope_layout, catalog, slug)
+        })
     }
 
     pub(super) fn load_skill_unchecked(

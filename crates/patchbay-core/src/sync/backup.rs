@@ -2,15 +2,16 @@ use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::AtomicU64;
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Result, StoreError};
 use crate::model::{AgentId, Scope};
 use crate::paths::{ScopeLayout, StoreLayout};
-use crate::store::atomic::{acquire_shared_lock, atomic_write_bytes, copy_tree_safe, sync_dir};
+use crate::store::atomic::{
+    acquire_shared_lock, allocate_timestamped_dir, atomic_write_bytes, copy_tree_safe, sync_dir,
+};
 use crate::sync::manifest::{ManagedEntry, SyncManifest};
 use crate::sync::observe::hash_dir_tree;
 use crate::sync::types::{ObservedTargetState, SyncBackupSummary};
@@ -81,9 +82,18 @@ impl SyncSnapshotDoc {
 }
 
 /// Lists retained sync backup snapshots for `scope`, sorted newest-first.
-pub fn list_sync_backups(layout: &StoreLayout, scope: &Scope) -> Result<Vec<SyncBackupSummary>> {
+pub(crate) fn list_sync_backups(
+    layout: &StoreLayout,
+    scope: &Scope,
+) -> Result<Vec<SyncBackupSummary>> {
     let scope_layout = layout.scope_layout(scope)?;
     let _lock = acquire_shared_lock(&layout.lock_file())?;
+    list_sync_backups_unlocked(&scope_layout)
+}
+
+pub(crate) fn list_sync_backups_unlocked(
+    scope_layout: &ScopeLayout,
+) -> Result<Vec<SyncBackupSummary>> {
     let backups_dir = scope_layout.sync_backups_dir();
 
     let entries = match fs::read_dir(&backups_dir) {
@@ -138,6 +148,14 @@ pub(crate) fn load_snapshot_for_id(
     Ok((snap_dir, doc))
 }
 
+pub(crate) fn load_latest_snapshot(
+    scope_layout: &ScopeLayout,
+) -> Result<(PathBuf, SyncSnapshotDoc)> {
+    let backups = list_sync_backups_unlocked(scope_layout)?;
+    let latest = backups.first().ok_or(StoreError::NoSyncBackups)?;
+    load_snapshot_for_id(scope_layout, &latest.snapshot_id)
+}
+
 /// Captures a complete pre-mutation backup snapshot of `targets` and `manifest_before`.
 ///
 /// Cleans up the partially created snapshot directory if capture fails. Callers should
@@ -152,7 +170,8 @@ pub(crate) fn capture_sync_snapshot(
     targets: &[(PathBuf, Option<ObservedTargetState>)],
 ) -> Result<(PathBuf, SyncSnapshotDoc)> {
     let backups_root = scope_layout.sync_backups_dir();
-    let (snapshot_id, created_at_unix_secs, snap_dir) = allocate_snapshot_dir(&backups_root)?;
+    let (snapshot_id, created_at_unix_secs, snap_dir) =
+        allocate_timestamped_dir(&backups_root, &SYNC_SNAPSHOT_COUNTER)?;
 
     let capture_res = (|| -> Result<SyncSnapshotDoc> {
         let data_dir = snap_dir.join("data");
@@ -265,38 +284,6 @@ fn file_mode(meta: &fs::Metadata) -> Option<u32> {
 #[cfg(not(unix))]
 fn file_mode(_meta: &fs::Metadata) -> Option<u32> {
     None
-}
-
-fn allocate_snapshot_dir(backups_root: &Path) -> Result<(String, u64, PathBuf)> {
-    fs::create_dir_all(backups_root)
-        .map_err(|err| StoreError::io("create_dir_all", backups_root, err))?;
-
-    let dur = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
-    let secs = dur.as_secs();
-    let nanos = dur.subsec_nanos();
-    let pid = std::process::id();
-
-    for _ in 0..1024 {
-        let counter = SYNC_SNAPSHOT_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let id = format!("{secs:020}-{nanos:09}-{pid:06}-{counter:06}");
-        let candidate = backups_root.join(&id);
-        match fs::create_dir(&candidate) {
-            Ok(()) => return Ok((id, secs, candidate)),
-            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(err) => return Err(StoreError::io("create_dir", &candidate, err)),
-        }
-    }
-
-    Err(StoreError::io(
-        "create_dir",
-        backups_root,
-        io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            "failed to allocate unique sync backup snapshot directory",
-        ),
-    ))
 }
 
 /// Prunes oldest valid snapshot directories beyond `max_keep` (clamped to at least 1),

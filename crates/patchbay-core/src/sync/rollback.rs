@@ -7,8 +7,8 @@ use crate::model::Scope;
 use crate::paths::{ScopeLayout, StoreLayout};
 use crate::store::atomic::{LockGuard, acquire_exclusive_lock};
 use crate::sync::backup::{
-    BackupEntryState, BackupTargetRecord, DEFAULT_MAX_SYNC_BACKUPS, SyncSnapshotDoc,
-    capture_sync_snapshot, load_snapshot_for_id, prune_old_sync_snapshots,
+    BackupEntryState, BackupTargetRecord, SyncSnapshotDoc, capture_sync_snapshot,
+    load_latest_snapshot, load_snapshot_for_id, prune_old_sync_snapshots,
 };
 use crate::sync::fs_ops::{
     atomic_replace_dir_in_parent, atomic_write_file_in_parent, atomic_write_symlink_in_parent,
@@ -17,16 +17,6 @@ use crate::sync::fs_ops::{
 use crate::sync::manifest::{ManagedEntry, read_manifest_unchecked, write_manifest_locked};
 use crate::sync::observe::observe_target;
 use crate::sync::types::{ObservedTargetState, RollbackOptions, RollbackReport};
-
-/// Restores all targets and `manifest.toml` entries covered by a retained sync backup snapshot.
-pub fn rollback_sync(
-    layout: &StoreLayout,
-    scope: &Scope,
-    snapshot_id: &str,
-    options: &RollbackOptions,
-) -> Result<RollbackReport> {
-    rollback_sync_with_retention(layout, scope, snapshot_id, options, DEFAULT_MAX_SYNC_BACKUPS)
-}
 
 /// Typestate phases enforcing the transactional rollback pipeline:
 /// `LockedRollback -> VerifiedRollback -> SafetyBackedUpRollback -> RestoredRollback -> RollbackReport`.
@@ -64,16 +54,22 @@ struct RestoredRollback<'a> {
 }
 
 impl<'a> LockedRollback<'a> {
-    fn lock(layout: &'a StoreLayout, scope: &Scope, snapshot_id: &str) -> Result<Self> {
+    fn lock(layout: &'a StoreLayout, scope: &Scope, snapshot_id: Option<&str>) -> Result<Self> {
         let scope_layout = layout.scope_layout(scope)?;
         // Avoid creating the store directory or lock file if the store has never been initialized.
         if !layout.root().exists() {
-            return Err(StoreError::SyncBackupNotFound {
-                snapshot_id: snapshot_id.to_owned(),
+            return Err(match snapshot_id {
+                Some(id) => StoreError::SyncBackupNotFound {
+                    snapshot_id: id.to_owned(),
+                },
+                None => StoreError::NoSyncBackups,
             });
         }
         let _lock = acquire_exclusive_lock(&layout.lock_file())?;
-        let (snap_dir, snap_doc) = load_snapshot_for_id(&scope_layout, snapshot_id)?;
+        let (snap_dir, snap_doc) = match snapshot_id {
+            Some(id) => load_snapshot_for_id(&scope_layout, id)?,
+            None => load_latest_snapshot(&scope_layout)?,
+        };
         Ok(Self {
             layout,
             scope_layout,
@@ -83,7 +79,7 @@ impl<'a> LockedRollback<'a> {
         })
     }
 
-    fn verify_drift(self, snapshot_id: &str, force: bool) -> Result<VerifiedRollback<'a>> {
+    fn verify_drift(self, force: bool) -> Result<VerifiedRollback<'a>> {
         let mut drifted_targets = BTreeMap::new();
         for rec in &self.snap_doc.targets {
             if let Some(expected) = &rec.expected_after {
@@ -99,7 +95,7 @@ impl<'a> LockedRollback<'a> {
 
         if !drifted_targets.is_empty() && !force {
             return Err(StoreError::RollbackDrift {
-                snapshot_id: snapshot_id.to_owned(),
+                snapshot_id: self.snap_doc.snapshot_id.clone(),
                 count: drifted_targets.len(),
             });
         }
@@ -249,16 +245,17 @@ impl<'a> RestoredRollback<'a> {
     }
 }
 
-/// Same as [`rollback_sync`], with a configurable backup snapshot retention count.
-pub fn rollback_sync_with_retention(
+/// Restores all targets and `manifest.toml` entries covered by a retained sync backup snapshot,
+/// with configurable backup snapshot retention count.
+pub(crate) fn rollback_sync_with_retention(
     layout: &StoreLayout,
     scope: &Scope,
-    snapshot_id: &str,
+    snapshot_id: Option<&str>,
     options: &RollbackOptions,
     max_sync_backups: usize,
 ) -> Result<RollbackReport> {
     LockedRollback::lock(layout, scope, snapshot_id)?
-        .verify_drift(snapshot_id, options.force)?
+        .verify_drift(options.force)?
         .capture_safety_snapshot(options.create_safety_snapshot)?
         .restore_targets()?
         .commit_manifest_and_prune(max_sync_backups)

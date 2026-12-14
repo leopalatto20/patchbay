@@ -413,11 +413,17 @@ fn prompt_crud_ordering_ties_reorder_and_overflow() {
     store
         .reorder_prompts(&Scope::Global, &[p3.clone(), p1.clone()])
         .unwrap();
-    let list = store.list_prompts(&Scope::Global).unwrap();
+    let list = store.snapshot(&Scope::Global).unwrap().prompts;
     let orders: Vec<(&str, u32)> = list.iter().map(|p| (p.slug.as_str(), p.order)).collect();
     assert_eq!(
         orders,
         vec![("git-hygiene", 10), ("baseline", 20), ("rust-rules", 30)]
+    );
+    assert!(store.contains(&Scope::Global, ResourceKind::Prompt, &p1).unwrap());
+    assert!(
+        !store
+            .contains(&Scope::Global, ResourceKind::Skill, &p1)
+            .unwrap()
     );
 
     // Unknown slug in reorder fails with NotFound

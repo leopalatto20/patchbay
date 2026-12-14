@@ -1,6 +1,8 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use tempfile::NamedTempFile;
 
@@ -226,4 +228,56 @@ pub(crate) fn remove_dir_via_tmp(target: &Path, tmp_dir: &Path) -> Result<()> {
     }
     drop(staging_parent);
     Ok(())
+}
+
+/// Atomically swaps `staged_dir` into `target_dir` when `target_dir` is an existing directory,
+/// moving the previous directory into `staging_parent/old` and restoring it if the swap fails.
+pub(crate) fn swap_dir_atomic(
+    staged_dir: &Path,
+    target_dir: &Path,
+    staging_parent: &Path,
+) -> Result<()> {
+    let old_slot = staging_parent.join("old");
+    fs::rename(target_dir, &old_slot).map_err(|err| StoreError::io("rename", target_dir, err))?;
+    if let Err(err) = fs::rename(staged_dir, target_dir) {
+        let _ = fs::rename(&old_slot, target_dir);
+        return Err(StoreError::io("rename", target_dir, err));
+    }
+    Ok(())
+}
+
+/// Allocates a unique, lexicographically sortable timestamped subdirectory under `parent`,
+/// returning `(dir_name, created_at_unix_secs, dir_path)`.
+pub(crate) fn allocate_timestamped_dir(
+    parent: &Path,
+    counter: &AtomicU64,
+) -> Result<(String, u64, PathBuf)> {
+    fs::create_dir_all(parent).map_err(|err| StoreError::io("create_dir_all", parent, err))?;
+
+    let dur = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    let secs = dur.as_secs();
+    let nanos = dur.subsec_nanos();
+    let pid = std::process::id();
+
+    for _ in 0..1024 {
+        let seq = counter.fetch_add(1, Ordering::Relaxed);
+        let name = format!("{secs:020}-{nanos:09}-{pid:06}-{seq:06}");
+        let candidate = parent.join(&name);
+        match fs::create_dir(&candidate) {
+            Ok(()) => return Ok((name, secs, candidate)),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(StoreError::io("create_dir", &candidate, err)),
+        }
+    }
+
+    Err(StoreError::io(
+        "create_dir",
+        parent,
+        io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "failed to allocate unique timestamped directory",
+        ),
+    ))
 }

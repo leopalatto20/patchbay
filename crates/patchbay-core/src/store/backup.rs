@@ -1,14 +1,12 @@
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::AtomicU64;
 
 use crate::error::{Result, StoreError};
 use crate::model::ResourceKind;
 use crate::paths::ScopeLayout;
 use crate::slug::Slug;
-use crate::store::atomic::copy_tree_safe;
+use crate::store::atomic::{allocate_timestamped_dir, copy_tree_safe};
 
 /// Default number of backup generations retained per resource.
 pub const DEFAULT_MAX_BACKUPS_PER_RESOURCE: usize = 10;
@@ -25,7 +23,7 @@ pub(crate) fn backup_file(
     max_keep: usize,
 ) -> Result<PathBuf> {
     let resource_dir = scope_layout.backup_resource_dir(kind, slug);
-    let gen_dir = create_generation_dir(&resource_dir)?;
+    let (_, _, gen_dir) = allocate_timestamped_dir(&resource_dir, &BACKUP_COUNTER)?;
     let file_name = src_file
         .file_name()
         .ok_or_else(|| StoreError::UnsafePath {
@@ -48,42 +46,10 @@ pub(crate) fn backup_dir_tree(
     max_keep: usize,
 ) -> Result<PathBuf> {
     let resource_dir = scope_layout.backup_resource_dir(kind, slug);
-    let gen_dir = create_generation_dir(&resource_dir)?;
+    let (_, _, gen_dir) = allocate_timestamped_dir(&resource_dir, &BACKUP_COUNTER)?;
     copy_tree_safe(src_dir, &gen_dir, false)?;
     prune_old_generations(&resource_dir, max_keep)?;
     Ok(gen_dir)
-}
-
-fn create_generation_dir(resource_dir: &Path) -> Result<PathBuf> {
-    fs::create_dir_all(resource_dir)
-        .map_err(|err| StoreError::io("create_dir_all", resource_dir, err))?;
-
-    let dur = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
-    let secs = dur.as_secs();
-    let nanos = dur.subsec_nanos();
-    let pid = std::process::id();
-
-    for _ in 0..1024 {
-        let counter = BACKUP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let name = format!("{secs:020}-{nanos:09}-{pid:06}-{counter:06}");
-        let candidate = resource_dir.join(name);
-        match fs::create_dir(&candidate) {
-            Ok(()) => return Ok(candidate),
-            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(err) => return Err(StoreError::io("create_dir", &candidate, err)),
-        }
-    }
-
-    Err(StoreError::io(
-        "create_dir",
-        resource_dir,
-        io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            "failed to allocate unique backup generation directory",
-        ),
-    ))
 }
 
 fn prune_old_generations(resource_dir: &Path, max_keep: usize) -> Result<()> {

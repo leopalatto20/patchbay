@@ -4,9 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::error::{Result, StoreError};
 use crate::paths::{ScopeLayout, StoreLayout};
 use crate::store::atomic::{LockGuard, acquire_exclusive_lock};
-use crate::sync::backup::{
-    DEFAULT_MAX_SYNC_BACKUPS, SyncSnapshotDoc, capture_sync_snapshot, prune_old_sync_snapshots,
-};
+use crate::sync::backup::{SyncSnapshotDoc, capture_sync_snapshot, prune_old_sync_snapshots};
 use crate::sync::fs_ops::{
     atomic_replace_dir_in_parent, atomic_write_file_in_parent, atomic_write_symlink_in_parent,
     remove_any_entry, remove_dir_in_parent, remove_file_or_symlink,
@@ -17,18 +15,8 @@ use crate::sync::manifest::{
 use crate::sync::observe::observe_target;
 use crate::sync::rollback::restore_records_in_reverse;
 use crate::sync::types::{
-    ApplyReport, DesiredPayload, ObservedTargetState, SyncOp, SyncOpKind, SyncPlan,
+    ApplyReport, DesiredPayload, ObservedTargetState, SyncOp, SyncOpCategory, SyncOpKind, SyncPlan,
 };
-
-/// Applies a computed [`SyncPlan`] atomically with pre-sync backup and automatic rollback on error.
-///
-/// - Refuses to mutate disk if `plan.has_conflicts()`.
-/// - Verifies that every target's on-disk pre-image still matches `op.expected_before` (TOCTOU guard).
-/// - Captures a timestamped backup snapshot before applying any mutations.
-/// - Rolls back already-applied operations automatically if any operation fails mid-apply.
-pub fn apply_sync_plan(layout: &StoreLayout, plan: &SyncPlan) -> Result<ApplyReport> {
-    apply_sync_plan_with_retention(layout, plan, DEFAULT_MAX_SYNC_BACKUPS)
-}
 
 /// Typestate phases enforcing the transactional apply pipeline:
 /// `LockedApply -> VerifiedApply -> BackedUpApply -> AppliedOps -> ApplyReport`.
@@ -148,17 +136,10 @@ impl<'a> BackedUpApply<'a> {
                 });
             }
 
-            match &op.kind {
-                SyncOpKind::CreateFile { .. }
-                | SyncOpKind::CreateSymlink { .. }
-                | SyncOpKind::CreateDirCopy { .. } => created += 1,
-                SyncOpKind::UpdateFile { .. }
-                | SyncOpKind::UpdateSymlink { .. }
-                | SyncOpKind::UpdateDirCopy { .. }
-                | SyncOpKind::ReplaceEntry { .. } => updated += 1,
-                SyncOpKind::RemoveFile { .. }
-                | SyncOpKind::RemoveSymlink { .. }
-                | SyncOpKind::RemoveDirCopy { .. } => removed += 1,
+            match op.category() {
+                SyncOpCategory::Create => created += 1,
+                SyncOpCategory::Update => updated += 1,
+                SyncOpCategory::Remove => removed += 1,
             }
 
             update_manifest_for_op(&mut self.locked.manifest, op, now_secs);
@@ -219,8 +200,9 @@ impl<'a> AppliedOps<'a> {
     }
 }
 
-/// Same as [`apply_sync_plan`], with a configurable backup snapshot retention count.
-pub fn apply_sync_plan_with_retention(
+/// Applies a computed [`SyncPlan`] atomically with pre-sync backup, automatic rollback on error,
+/// and configurable backup snapshot retention count.
+pub(crate) fn apply_sync_plan_with_retention(
     layout: &StoreLayout,
     plan: &SyncPlan,
     max_sync_backups: usize,
