@@ -21,11 +21,14 @@ pub fn write_sync_plan(out: &mut impl Write, plan: &SyncPlan) -> io::Result<()> 
     }
 
     if !plan.ops.is_empty() {
-        let (creates, updates, removals) = count_op_kinds(&plan.ops);
+        let counts = plan.op_counts();
         writeln!(
             out,
-            "Planned changes: {} op(s) ({creates} create, {updates} update/replace, {removals} remove; {} unchanged)",
+            "Planned changes: {} op(s) ({} create, {} update/replace, {} remove; {} unchanged)",
             plan.ops.len(),
+            counts.creates,
+            counts.updates,
+            counts.removals,
             plan.unchanged_count
         )?;
         writeln!(out)?;
@@ -186,27 +189,6 @@ pub fn write_rollback_report(out: &mut impl Write, report: &RollbackReport) -> i
         }
     }
     Ok(())
-}
-
-pub(super) fn count_op_kinds(ops: &[SyncOp]) -> (usize, usize, usize) {
-    let mut creates = 0usize;
-    let mut updates = 0usize;
-    let mut removals = 0usize;
-    for op in ops {
-        match op.kind {
-            SyncOpKind::CreateFile { .. }
-            | SyncOpKind::CreateSymlink { .. }
-            | SyncOpKind::CreateDirCopy { .. } => creates += 1,
-            SyncOpKind::UpdateFile { .. }
-            | SyncOpKind::UpdateSymlink { .. }
-            | SyncOpKind::UpdateDirCopy { .. }
-            | SyncOpKind::ReplaceEntry { .. } => updates += 1,
-            SyncOpKind::RemoveFile { .. }
-            | SyncOpKind::RemoveSymlink { .. }
-            | SyncOpKind::RemoveDirCopy { .. } => removals += 1,
-        }
-    }
-    (creates, updates, removals)
 }
 
 fn write_sync_op(out: &mut impl Write, op: &SyncOp) -> io::Result<()> {

@@ -1,27 +1,24 @@
 use std::collections::BTreeSet;
 use std::io::{self, Write};
 
-use patchbay_adapters::{DiscoveryReport, Ownership};
-use patchbay_core::{
-    AgentId, ConflictKind, PathContext, StoreSnapshot, SyncBackupSummary, SyncConflict, SyncPlan,
-    SyncStrategy,
-};
+use patchbay_adapters::{Ownership, WorkspaceSnapshot};
+use patchbay_core::{AgentId, ConflictKind, PathContext, SyncConflict, SyncStrategy};
 
 use crate::format::format_detected;
-use crate::format::sync::{count_op_kinds, write_warnings};
+use crate::format::sync::write_warnings;
 
-#[allow(clippy::too_many_arguments)]
 pub fn write_status_report(
     out: &mut impl Write,
     ctx: &PathContext,
-    store_initialized: bool,
-    snapshot: &StoreSnapshot,
-    discovery: &DiscoveryReport,
-    plan: &SyncPlan,
-    backups: &[SyncBackupSummary],
+    workspace: &WorkspaceSnapshot,
     agent_filter: &BTreeSet<AgentId>,
 ) -> io::Result<()> {
-    let store_state = if store_initialized {
+    let snapshot = &workspace.store;
+    let discovery = &workspace.discovery;
+    let plan = &workspace.plan;
+    let backups = &workspace.backups;
+
+    let store_state = if workspace.store_initialized {
         "initialized"
     } else {
         "not initialized"
@@ -125,11 +122,14 @@ pub fn write_status_report(
             plan.unchanged_count
         )?;
     } else {
-        let (creates, updates, removals) = count_op_kinds(&plan.ops);
+        let counts = plan.op_counts();
         writeln!(
             out,
-            "  Pending ops: {} ({creates} create, {updates} update/replace, {removals} remove), {} unchanged",
+            "  Pending ops: {} ({} create, {} update/replace, {} remove), {} unchanged",
             plan.ops.len(),
+            counts.creates,
+            counts.updates,
+            counts.removals,
             plan.unchanged_count
         )?;
         writeln!(out, "  Drift:       {} target(s)", drift_conflicts.len())?;
